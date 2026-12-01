@@ -25,6 +25,9 @@ public:
     double pad_M = std::nan("");
     std::string png_dir = "png_slices";
     int file_float64 = 0;
+    std::string method = "standard";
+    double gengars_eps = std::nan("");
+    double n_s = std::nan("");
 
     KernelParameters() {
         installscalar("BoxSize", box_size, DONT_CARE);
@@ -36,6 +39,9 @@ public:
         installscalar("KernelPadM", pad_M, DONT_CARE);
         installscalar("ZD_PNG_DIR", png_dir, DONT_CARE);
         installscalar("ZD_PNG_FileFloat64", file_float64, DONT_CARE);
+        installscalar("KernelMethod", method, DONT_CARE);
+        installscalar("GengarsEps", gengars_eps, DONT_CARE);
+        installscalar("ZD_n_s", n_s, DONT_CARE);
     }
 };
 
@@ -69,6 +75,12 @@ extern "C" int kernel_params_load(const char *path, KernelParams *kp)
         set(p.pad_M, &kp->pad_M, &kp->found[6]);
         if (!kp->found[6]) kp->pad_M = -1.0;
         kp->file_float64 = p.file_float64 ? 1 : 0;
+        int found_eps = 0;
+        set(p.gengars_eps, &kp->gengars_eps, &found_eps);
+        set(p.n_s, &kp->n_s, &kp->found_n_s);
+        const std::string method = p.method.empty() ? std::string("standard") : p.method;
+        if (method.size() >= sizeof(kp->method)) return 1;
+        std::snprintf(kp->method, sizeof(kp->method), "%s", method.c_str());
 
         const std::string dir = p.png_dir.empty() ? std::string("png_slices") : p.png_dir;
         if (dir.size() >= sizeof(kp->png_dir)) return 1;

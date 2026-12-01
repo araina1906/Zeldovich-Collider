@@ -49,6 +49,47 @@ typedef enum {
 
 #define KERNEL_MAX_TERMS 8
 
+// ------------------------------------------------------------------------------------
+// Radial profiles for G, H and J. A standard shape uses three POWER profiles. The GENGARS
+// method (kernel_gengars.h) uses SCHWINGER profiles:
+//     POWER:      c * |k|^p                                     (|k| physical, kpow convention)
+//     SCHWINGER:  c * P~(n)^(a-1) * exp(-t / P~(n)),  P~(n) = n^(-q),  q = 4 - n_s
+//                 = c * n^(q(1-a)) * exp(-t n^q)
+// Here n = |k| / k_F is the wavevector in units of the fundamental mode. At n = 0, where
+// P~ is infinite, SCHWINGER gives c for a = 1 and 0 otherwise.
+// ------------------------------------------------------------------------------------
+typedef enum { PROFILE_POWER = 0, PROFILE_SCHWINGER } KernelProfileKind;
+
+typedef struct {
+    KernelProfileKind kind;
+    int p;        // POWER: power of |k|
+    double c;     // constant prefactor (both kinds)
+    double a;     // SCHWINGER: power of P in this bispectrum factor b(k) = P^a
+    double q;     // SCHWINGER: 4 - n_s
+    double t;     // SCHWINGER: Schwinger parameter (node of the t quadrature)
+} KernelProfile;
+
+static inline KernelProfile kernel_profile_power(int p, double c)
+{
+    KernelProfile pr = {PROFILE_POWER, p, c, 0.0, 0.0, 0.0};
+    return pr;
+}
+
+static inline KernelProfile kernel_profile_schwinger(double a, double q, double t, double c)
+{
+    KernelProfile pr = {PROFILE_SCHWINGER, 0, c, a, q, t};
+    return pr;
+}
+
+// SCHWINGER profile as a function of n = |k|/k_F
+static inline double kernel_profile_schwinger_eval(const KernelProfile *pr, double n)
+{
+    if (n == 0.0) return (pr->a == 1.0) ? pr->c : 0.0;
+    double lnn = log(n);
+    double invP = exp(pr->q * lnn);                         // 1/P~ = n^q
+    return pr->c * exp(pr->q * (1.0 - pr->a) * lnn - pr->t * invP);
+}
+
 const KernelShape *kernel_shape(KernelShapeId id);
 
 // Returns the shape id for a name like "A1" or "C1", or -1 if unknown

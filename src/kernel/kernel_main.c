@@ -11,8 +11,14 @@
  * Zeldovich_MPI dump run or PNG_Combine.
  *
  * Usage:  mpiexec -n R Kernel_MPI [param.par] [--png-dir DIR] [--out-dir DIR] [--pad-2N]
+ *                                    [--method standard|gengars]
  *
  *   --pad-2N                         default M = 2N, as in kernel_MPI.py (same as KERNEL_PAD_2N=1)
+ *   --method                         kernel method (same as KERNEL_METHOD / par KernelMethod):
+ *                                    standard = power-law kernels (Scoccimarro et al. 2012),
+ *                                    gengars  = reduced-bispectrum kernel with the Schwinger t
+ *                                    integral (kernel_gengars.h), written to
+ *                                    kernel_gengars_<shape>_y.{y}
  *
  * Par keys:   BoxSize, NumZRanks, ZD_f_NL_local, ZD_f_NL_equil, ZD_f_NL_orthoCMB,
  *             ZD_f_NL_orthoLSS, optional ZD_PNG_DIR (default "png_slices"),
@@ -29,6 +35,8 @@
  *   KERNEL_ONLY_TERM=<A1|C1|...>     debug: run only this term with coef 1 (output = J*Q),
  *                                    written to kernel_<term>_y.{y}
  *   KERNEL_FORCE_STAGED_A2A=1        test: force the point-to-point (MPI 3) Alltoallv path
+ *   KERNEL_METHOD=<standard|gengars> kernel method (overrides KernelMethod)
+ *   KERNEL_GENGARS_EPS=<eps>         gengars t-rule accuracy (overrides GengarsEps; default 1e-6)
  *
  * Precision follows precision.h (real_t / fftw_complex_t): single by default, double
  * with -Ddouble_precision=true. Slice files are float64 either way.
@@ -52,6 +60,7 @@
 #include "types.h"
 #include "mpi_topology.h"
 
+#include "kernel_gengars.h"
 #include "kernel_grid.h"
 #include "kernel_io.h"
 #include "kernel_params.h"
@@ -90,6 +99,7 @@ int main(int argc, char **argv)
     const char *png_dir_arg = getenv("PNG_DIR");
     const char *out_dir_arg = getenv("OUT_DIR");
     int pad_2N = env_int("KERNEL_PAD_2N", 0);
+    const char *method_arg = getenv("KERNEL_METHOD");
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--pad-2N") == 0) {
             pad_2N = 1;
@@ -97,6 +107,8 @@ int main(int argc, char **argv)
             png_dir_arg = argv[++i];
         } else if (strcmp(argv[i], "--out-dir") == 0 && i + 1 < argc) {
             out_dir_arg = argv[++i];
+        } else if (strcmp(argv[i], "--method") == 0 && i + 1 < argc) {
+            method_arg = argv[++i];
         } else if (argv[i][0] != '-') {
             param_file = argv[i];
         } else {
@@ -158,6 +170,15 @@ int main(int argc, char **argv)
     for (int i = 0; i < 4; i++) {
         if (kp.fnl[i] != 0.0) active[num_active++] = (FnlType)i;
     }
+    // Kernel method: CLI / KERNEL_METHOD > KernelMethod > "standard"
+    const char *method = (method_arg != NULL && method_arg[0] != '\0') ? method_arg : kp.method;
+    int gengars = 0;
+    if (strcmp(method, "gengars") == 0) {
+        gengars = 1;
+    } else if (strcmp(method, "standard") != 0) {
+        FAIL("unknown kernel method '%s' (expected standard or gengars)\n", method);
+    }
+
     const int debug_term = (only_term != NULL && only_term[0] != '\0');
     int only_id = -1;
     if (debug_term) {
@@ -166,6 +187,26 @@ int main(int argc, char **argv)
         num_active = 1;   // one pass, terms set in the loop below
     }
     if (num_active == 0) FAIL("all of ZD_f_NL_local/equil/orthoCMB/orthoLSS are zero (or missing)\n");
+
+    // GENGARS: template check and the t rule (deterministic, built identically on every rank)
+    GengarsRule rule;
+    memset(&rule, 0, sizeof(rule));
+    if (gengars) {
+        if (debug_term) FAIL("KERNEL_ONLY_TERM is not supported with the gengars method\n");
+        for (int s = 0; s < num_active; s++) {
+            GengarsTerm gt[GENGARS_MAX_TERMS];
+            if (gengars_terms_for(active[s], gt) == 0) {
+                FAIL("the gengars method has no template for %s (supported: local, equil, orthoCMB)\n",
+                     fnl_type_name(active[s]));
+            }
+        }
+        if (!kp.found_n_s) FAIL("the gengars method needs ZD_n_s in %s\n", param_file);
+        double eps = (kp.gengars_eps > 0.0) ? kp.gengars_eps : 1.0e-6;
+        const char *eps_env = getenv("KERNEL_GENGARS_EPS");
+        if (eps_env != NULL && eps_env[0] != '\0') eps = atof(eps_env);
+        int err = gengars_rule_build(N, kp.n_s, eps, &rule);
+        if (err != 0) FAIL("cannot build the gengars t rule (N=%d, n_s=%g, eps=%g)\n", N, kp.n_s, eps);
+    }
 
     // ==================================================================================
     // Topology (same Cartesian grid as Zeldovich_MPI) + layout
@@ -186,10 +227,28 @@ int main(int argc, char **argv)
                num_ranks, size_x, size_z, omp_get_max_threads());
         printf("  precision=%s, batches=%d, pad_2N=%d, zero_nyquist=%d\n",
                PRECISION_NAME, K.num_batches, pad_2N, zero_nyquist);
+        printf("  method=%s\n", gengars ? "gengars" : "standard");
+        if (gengars) {
+            printf("  gengars: n_s=%g  S in [%g, %.4g]  t rule: N_t=%d  h=%.4f  u in [%.3f, %.3f]\n",
+                   kp.n_s, rule.S_min, rule.S_max, rule.nt, rule.h, rule.u_lo, rule.u_hi);
+            printf("  gengars: max relative error of W from the t rule %.3g (target %.3g)\n",
+                   rule.max_err, rule.eps);
+        }
         printf("  in:  %s (Phi_gaussian %s)\n  out: %s (kernels written as %s)\n", png_dir,
                hdr[2] == 4 ? "float32" : "float64", out_dir, out_bytes == 4 ? "float32" : "float64");
         if (debug_term) {
             printf("  term: %s  coef=1\n", kernel_shape((KernelShapeId)only_id)->name);
+        } else if (gengars) {
+            for (int s = 0; s < num_active; s++) {
+                GengarsTerm gt[GENGARS_MAX_TERMS];
+                int ng = gengars_terms_for(active[s], gt);
+                printf("  %s: %d terms x %d t nodes = %d passes  (J <- P^aJ, G <- P^aG, H <- P^aH)\n",
+                       fnl_type_name(active[s]), ng, rule.nt, ng * rule.nt);
+                for (int t = 0; t < ng; t++) {
+                    printf("    term %d: aJ=%.4f aG=%.4f aH=%.4f  coef=% .17g\n",
+                           t, gt[t].aJ, gt[t].aG, gt[t].aH, gt[t].coef);
+                }
+            }
         } else {
             for (int s = 0; s < num_active; s++) {
                 KernelTerm terms[KERNEL_MAX_TERMS];
@@ -253,9 +312,13 @@ int main(int argc, char **argv)
     double t_terms = MPI_Wtime();
     for (int s = 0; s < num_active; s++) {
         KernelTerm terms[KERNEL_MAX_TERMS];
-        int num_terms;
+        int num_terms = 0;
         const char *label;
-        if (debug_term) {
+        char label_buf[64];
+        if (gengars) {
+            snprintf(label_buf, sizeof(label_buf), "gengars_%s", fnl_type_name(active[s]));
+            label = label_buf;
+        } else if (debug_term) {
             terms[0] = (KernelTerm){(KernelShapeId)only_id, 1.0};
             num_terms = 1;
             label = kernel_shape((KernelShapeId)only_id)->name;
@@ -269,6 +332,27 @@ int main(int argc, char **argv)
         }
 
         double t_shape = MPI_Wtime();
+        if (gengars) {
+            // K = sum_m sum_i coef_i w_m J_im(k) FFT[ IFFT(G_im phi) IFFT(H_im phi) ]
+            GengarsTerm gt[GENGARS_MAX_TERMS];
+            int ng = gengars_terms_for(active[s], gt);
+            const int report_every = rule.nt >= 10 ? rule.nt / 10 : 1;
+            for (int m = 0; m < rule.nt; m++) {
+                double t0 = MPI_Wtime();
+                for (int i = 0; i < ng; i++) {
+                    KernelProfile G = kernel_profile_schwinger(gt[i].aG, rule.q, rule.t[m], 1.0);
+                    KernelProfile H = kernel_profile_schwinger(gt[i].aH, rule.q, rule.t[m], 1.0);
+                    KernelProfile J = kernel_profile_schwinger(gt[i].aJ, rule.q, rule.t[m], 1.0);
+                    run_kernel_term_profiles(&P, &G, &H, &J, gt[i].coef * rule.w[m]);
+                }
+                MPI_Barrier(zd_comm_2d);
+                if (rank == 0 && (m % report_every == 0 || m == rule.nt - 1)) {
+                    printf("[Kernel_MPI] %s: t node %d/%d (t=%.3e, %d terms) done in %.3f s, %.1f s so far\n",
+                           label, m + 1, rule.nt, rule.t[m], ng, MPI_Wtime() - t0, MPI_Wtime() - t_shape);
+                    fflush(stdout);
+                }
+            }
+        }
         for (int t = 0; t < num_terms; t++) {
             const KernelShape *shape = kernel_shape(terms[t].shape);
             double t0 = MPI_Wtime();
@@ -303,20 +387,22 @@ int main(int argc, char **argv)
     // ==================================================================================
     // Timing / memory summary (max over ranks)
     // ==================================================================================
-    double local_t[7] = {P.t_fill_fft2d, P.t_pack, P.t_comm_fwd, P.t_zslab, P.t_comm_ret,
-                         P.t_fft2d_accum, peak_rss_gb()};
-    double max_t[7];
-    MPI_Reduce(local_t, max_t, 7, MPI_DOUBLE, MPI_MAX, 0, zd_comm_2d);
+    double local_t[8] = {P.t_fill_fft2d, P.t_pack, P.t_comm_fwd, P.t_zslab, P.t_comm_ret,
+                         P.t_fft2d_accum, peak_rss_gb(), P.t_profiles};
+    double max_t[8];
+    MPI_Reduce(local_t, max_t, 8, MPI_DOUBLE, MPI_MAX, 0, zd_comm_2d);
     if (rank == 0) {
         printf("[Timing, max over ranks] fill+2D bwd %.3f s | pack %.3f s | Alltoallv fwd %.3f s | "
                "z-slab 1D+multiply %.3f s | Alltoallv ret %.3f s | 2D fwd+accumulate %.3f s\n",
                max_t[0], max_t[1], max_t[2], max_t[3], max_t[4], max_t[5]);
+        if (gengars) printf("[Timing, max over ranks] gengars profile tables %.3f s\n", max_t[7]);
         printf("[Kernel_MPI] kernel terms %.3f s, total %.3f s, peak RSS (max rank) %.3f GB\n",
                t_terms, MPI_Wtime() - t_start, max_t[6]);
         fflush(stdout);
     }
 
     kernel_pass_free(&P);
+    gengars_rule_free(&rule);
     for (int b = 0; b < K.my_num_pairs; b++) { free(phi[b]); free(out[b]); }
     free(phi);
     free(out);

@@ -7,7 +7,7 @@
 # paths from IC_OUTPUT_DIR, PK_FILE, and PLT_FILE (see env.sh / README).
 
 BoxSize = 325.
-NP = 16777216 #N=256
+NP = 262144 #N=64
 CPD = 243
 InitialConditionsDirectory = "./output"
 InitialRedshift = 49.
@@ -16,7 +16,7 @@ ZD_NumBlock = 4
 ZD_Pk_filename = "./data/class_pk_z1.dat"
 ZD_Pk_primordial_filename = "./data/class_pk_primordial_dimensional.dat"
 ZD_PNG_DIR = "./png_slices"
-ZD_Seed = 12345.
+ZD_Seed = 123456.
 ZD_qPLT = 1
 ZD_PLT_filename = "./data/eigmodes128"
 ZD_qPLT_rescale = 1
@@ -37,6 +37,12 @@ ZD_n_s = 0.9652
 ZD_qdensity = 1
 
 NumZRanks = 1
+#KernelPadM
+# Kernel_MPI method: "standard" (power-law kernels) or "gengars" (reduced-bispectrum kernel,
+# Schwinger t integral; local/equil/orthoCMB only; uses ZD_n_s; writes kernel_gengars_<shape>_y.{y},
+# combine with PNG_Combine --set gengars_<shape>:<f_NL>)
+#KernelMethod = "gengars"
+#GengarsEps = 1e-6
 
 # Toggle which f_NL to compute
 # Kernel_MPI computes every nonzero shape in one run and writes kernel_<shape>_y.{y}.
@@ -46,7 +52,8 @@ NumZRanks = 1
 # so exactly one shape may be nonzero. To load {name}_y.{y} instead, set all shapes to 0 and set:
 
 ZD_f_NL_local = 1
-ZD_f_NL_equil = 0
-ZD_f_NL_orthoCMB = 0
+ZD_f_NL_equil = 1
+ZD_f_NL_orthoCMB = 1
 ZD_f_NL_orthoLSS = 0
 #ZD_white_noise_name = "my_phi"
+

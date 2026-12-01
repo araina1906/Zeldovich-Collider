@@ -3,6 +3,7 @@
 
 // ====================================================================================
 // ONE KERNEL TERM:  out += coef * J(k) * Q(k),  Q = FFT[ IFFT(G*phi) * IFFT(H*phi) ]
+// (G, H, J are KernelProfiles: power laws, or GENGARS Schwinger profiles)
 // ====================================================================================
 //   Stage A (forward exchange, batched over y pairs):
 //       z(k) = (G + iH) * phi at padded positions -> 2D bwd FFT per y-slice
@@ -43,13 +44,19 @@ typedef struct {
     double t_fill_fft2d, t_pack, t_comm_fwd;
     double t_zslab;
     double t_comm_ret, t_fft2d_accum;
+    double t_profiles;            // building SCHWINGER profile tables
 } KernelPass;
 
 void kernel_pass_init(KernelPass *P, const KernelLayout *K, MPI_Comm comm, double box_size,
                       fftw_complex_t **phi, fftw_complex_t **out);
 void kernel_pass_free(KernelPass *P);
 
+// Standard term: G = |k|^pG, H = |k|^pH, J = cJ |k|^pJ
 void run_kernel_term(KernelPass *P, const KernelShape *shape, double coef);
+
+// General term: out += coef * J(k) * FFT[ IFFT(G*phi) * IFFT(H*phi) ] with any profiles
+void run_kernel_term_profiles(KernelPass *P, const KernelProfile *G, const KernelProfile *H,
+                              const KernelProfile *J, double coef);
 
 // Aligned allocation that aborts on failure (size rounded up to a page)
 fftw_complex_t *kernel_alloc_complex(int64_t count, const char *what);

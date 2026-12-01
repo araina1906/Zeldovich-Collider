@@ -114,11 +114,56 @@ void kernel_pass_free(KernelPass *P)
     free(P->recv_buffer);   // q_half aliases it
 }
 
+
+// ====================================================================================
+// Profile evaluation. POWER profiles are evaluated inline exactly as before (bit-identical
+// standard kernels). SCHWINGER profiles depend only on the integer n2 = |n|^2, so they are
+// tabulated once per pass (n2 <= 3 (N/2)^2) when the table is small enough; otherwise
+// they are evaluated directly.
+// ====================================================================================
+
+#define KERNEL_PROFILE_TABLE_MAX (1L << 24)
+
+typedef struct {
+    const KernelProfile *pr;
+    double *tab;   // [n2max + 1] for SCHWINGER, or NULL
+} ProfileEval;
+
+static void profile_eval_init(ProfileEval *e, const KernelProfile *pr, int N)
+{
+    e->pr = pr;
+    e->tab = NULL;
+    if (pr->kind != PROFILE_SCHWINGER) return;
+    long n2max = 3L * (N / 2) * (N / 2);
+    if (n2max + 1 > KERNEL_PROFILE_TABLE_MAX) return;
+    e->tab = (double*)malloc(sizeof(double) * (size_t)(n2max + 1));
+    if (e->tab == NULL) return;   // fall back to direct evaluation
+    #pragma omp parallel for schedule(static)
+    for (long n2 = 0; n2 <= n2max; n2++) {
+        e->tab[n2] = kernel_profile_schwinger_eval(pr, sqrt((double)n2));
+    }
+}
+
+static void profile_eval_free(ProfileEval *e)
+{
+    free(e->tab);
+    e->tab = NULL;
+}
+
+// n2 = nx^2 + ny^2 + nz^2 (integer frequencies), k = kfund * sqrt(n2)
+static inline double profile_value(const ProfileEval *e, long n2, double k)
+{
+    const KernelProfile *pr = e->pr;
+    if (pr->kind == PROFILE_POWER) return pr->c * kpow(k, pr->p);
+    if (e->tab != NULL) return e->tab[n2];
+    return kernel_profile_schwinger_eval(pr, sqrt((double)n2));
+}
+
 // ====================================================================================
 // Stage A: y-slices (k space) -> (G + iH)*phi padded -> 2D bwd FFT -> Alltoallv
 // ====================================================================================
 
-static void stage_forward(KernelPass *P, const KernelShape *shape)
+static void stage_forward(KernelPass *P, const ProfileEval *G, const ProfileEval *H)
 {
     const KernelLayout *K = P->K;
     const int N = K->N, M = K->M, R = K->num_ranks, rank = K->rank;
@@ -166,9 +211,10 @@ static void stage_forward(KernelPass *P, const KernelShape *shape)
                             vi = -src[(size_t)iz_m * N + ix_m][1];
                         }
                         double kx = (double)kfreq(ix, N);
-                        double k = P->kfund * sqrt(kx * kx + ky * ky + kz * kz);
-                        double g = kpow(k, shape->pG);
-                        double h = kpow(k, shape->pH);
+                        double kk = kx * kx + ky * ky + kz * kz;
+                        double k = P->kfund * sqrt(kk);
+                        double g = profile_value(G, (long)kk, k);
+                        double h = profile_value(H, (long)kk, k);
                         // G*phi + i*H*phi
                         fftw_complex_t *d = &dst[(size_t)pz * M + pad_idx(ix, N, M)];
                         (*d)[0] = (real_t)(g * vr - h * vi);
@@ -283,7 +329,7 @@ static void stage_zslab(KernelPass *P)
 // Stage C: q_half column -> y_p owner -> M x M plane -> 2D fwd FFT -> crop * J -> out
 // ====================================================================================
 
-static void stage_return(KernelPass *P, const KernelShape *shape, double coef)
+static void stage_return(KernelPass *P, const ProfileEval *Jp, double coef)
 {
     const KernelLayout *K = P->K;
     const int N = K->N, M = K->M, R = K->num_ranks, rank = K->rank;
@@ -357,8 +403,9 @@ static void stage_return(KernelPass *P, const KernelShape *shape, double coef)
             for (int ix = 0; ix < N; ix++) {
                 if (my_y_p == 0 && iz == 0 && ix == 0) continue;   // DC mode of Q set to zero
                 double kx = (double)kfreq(ix, N);
-                double k = P->kfund * sqrt(kx * kx + ky * ky + kz * kz);
-                double J = shape->cJ * kpow(k, shape->pJ);
+                double kk = kx * kx + ky * ky + kz * kz;
+                double k = P->kfund * sqrt(kk);
+                double J = profile_value(Jp, (long)kk, k);
                 const fftw_complex_t *q = &row[pad_idx(ix, N, M)];
                 out[(size_t)iz * N + ix][0] += (real_t)(coef * ((*q)[0] * J));
                 out[(size_t)iz * N + ix][1] += (real_t)(coef * ((*q)[1] * J));
@@ -373,9 +420,29 @@ static void stage_return(KernelPass *P, const KernelShape *shape, double coef)
     free(sendcounts); free(sdispls); free(recvcounts); free(rdispls);
 }
 
+void run_kernel_term_profiles(KernelPass *P, const KernelProfile *G, const KernelProfile *H,
+                              const KernelProfile *J, double coef)
+{
+    double t0 = MPI_Wtime();
+    ProfileEval eG, eH, eJ;
+    profile_eval_init(&eG, G, P->K->N);
+    profile_eval_init(&eH, H, P->K->N);
+    profile_eval_init(&eJ, J, P->K->N);
+    P->t_profiles += MPI_Wtime() - t0;
+
+    stage_forward(P, &eG, &eH);
+    stage_zslab(P);
+    stage_return(P, &eJ, coef);
+
+    profile_eval_free(&eG);
+    profile_eval_free(&eH);
+    profile_eval_free(&eJ);
+}
+
 void run_kernel_term(KernelPass *P, const KernelShape *shape, double coef)
 {
-    stage_forward(P, shape);
-    stage_zslab(P);
-    stage_return(P, shape, coef);
+    KernelProfile G = kernel_profile_power(shape->pG, 1.0);
+    KernelProfile H = kernel_profile_power(shape->pH, 1.0);
+    KernelProfile J = kernel_profile_power(shape->pJ, shape->cJ);
+    run_kernel_term_profiles(P, &G, &H, &J, coef);
 }

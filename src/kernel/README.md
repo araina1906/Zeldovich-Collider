@@ -39,6 +39,7 @@ separately (see [Inputs and outputs](#inputs-and-outputs)), and values are conve
 
 ```bash
 mpiexec -n R build/kernel/src/Kernel_MPI [param.par] [--png-dir DIR] [--out-dir DIR] [--pad-2N]
+                                         [--method standard|gengars]
 ```
 
 The parameter file defaults to `.runtime/param.par`. It must be a plain `.par` file, because
@@ -58,6 +59,9 @@ match the dump run or `PNG_Combine`, because files are keyed by y only.
 | `ZD_PNG_DIR` | no (default `png_slices`) | Input directory, also the default output directory |
 | `KernelPadM` | no | Padded FFT grid size `M` (see [Padding](#padding)) |
 | `ZD_PNG_FileFloat64` | no (default `0`) | `1` writes the kernel files as float64, `0` as float32 |
+| `KernelMethod` | no (default `standard`) | `standard` or `gengars` (see [GENGARS method](#gengars-method)) |
+| `GengarsEps` | no (default `1e-6`) | gengars: max relative error of W from the t quadrature |
+| `ZD_n_s` | gengars only | Tilt of P_Φ ∝ k^(n_s−4) used in the gengars templates |
 
 Any other keys are ignored. Only whether an f_NL value is nonzero matters here: its value is
 applied later, by `PNG_Combine --set`.
@@ -76,6 +80,8 @@ Command-line arguments override environment variables, which override the parame
 | `KERNEL_ZERO_NYQUIST=1` | Zero the `kx`, `ky`, `kz = N/2` modes of phi before computing kernels |
 | `KERNEL_ONLY_TERM=<A1\|C1\|...>` | Debug: run one term with coefficient 1 and write `kernel_<term>_y.{y}` |
 | `KERNEL_FORCE_STAGED_A2A=1` | Test: force the point-to-point (MPI 3) Alltoallv path instead of `MPI_Alltoallv_c` |
+| `--method M` / `KERNEL_METHOD=M` | Override `KernelMethod` |
+| `KERNEL_GENGARS_EPS=<eps>` | Override `GengarsEps` |
 
 ## Inputs and outputs
 
@@ -83,6 +89,7 @@ Command-line arguments override environment variables, which override the parame
 |---|---|---|
 | In | `<PNG_DIR>/Phi_gaussian_y.{y}`, y = 0 … N/2 | `N` is detected from the size of `Phi_gaussian_y.0` |
 | Out | `<OUT_DIR>/kernel_<shape>_y.{y}`, y = 0 … N/2 | `<shape>` is `local`, `equil`, `orthoCMB` or `orthoLSS` |
+| Out (gengars) | `<OUT_DIR>/kernel_gengars_<shape>_y.{y}` | `<shape>` is `local`, `equil` or `orthoCMB` |
 
 Each file is one N×N complex slice of interleaved `(real, imag)` values, x fastest and then z, so
 element `(x, z)` is at index `z*N + x`. Only the slices with y ≤ N/2 are stored; the other half
@@ -148,6 +155,49 @@ To save memory, `q_half` reuses the persistent `recv_buffer`, and the shapes are
 after another into the same output buffers. Peak memory is therefore the same as for a
 single-shape run.
 
+## GENGARS method
+
+`--method gengars` (or `KernelMethod = "gengars"`) computes the reduced-bispectrum kernel of
+Wagner & Verde (2012), made separable as in GENGARS (Fondi et al. 2025, arXiv:2508.01855):
+
+```
+W(k1,k2,k3) = B(k1,k2,k3) / (2 f_NL [P1 P2 + P2 P3 + P1 P3]) = (B / 2f_NL) / (P1 P2 P3 · S),
+S = 1/P1 + 1/P2 + 1/P3,     1/S = ∫ e^{-tS} dt ≈ Σ_m w_m e^{-t_m S}
+```
+
+Each separable term `P1^aJ P2^aG P3^aH` of `B/(2 f_NL)` then becomes one ordinary kernel pass
+per t node, with `G, H, J = P^(a−1) e^{−t_m/P}` and coefficient `coef · w_m`. Here 1 is the output
+k, 2 is k', and 3 is k − k'. Terms that only swap G and H are merged, because Q is symmetric
+under G ↔ H. This gives local 2 passes, equil 6 and orthoCMB 6 per t node. orthoLSS is not
+supported.
+
+**The t rule.** With t = e^u, `1/S = ∫ e^{u − S e^u} du`. In u, every S gives the same bump,
+shifted to u = −ln S, so a uniform grid in u (trapezoid rule) converges exponentially for all S
+at once. A uniform grid in t, or Gauss–Laguerre, cannot do this, because S spans about 10^7–10^9
+over the grid. The relative error of W at a triangle is exactly the relative error of the 1-D sum
+at that triangle's S. So the rule is chosen and checked in 1-D, over S ∈ [3, 3(√3 N/2)^(4−n_s)]
+(`kernel_gengars.c`). The program prints N_t and the achieved error.
+
+W has degree 0 in P, so P~(n) = n^(n_s−4) with n = |k|/k_F. **BoxSize does not enter.** N_t
+depends only on N, n_s and `GengarsEps`, and on N only logarithmically. For `GengarsEps = 1e-6`:
+N = 16 → 46, N = 256 → 61.
+
+**Cost.** The cost is N_t × (number of terms) passes, at the same cost per pass as a standard
+term. Equil at N = 256 is 366 passes, about 6.5 min on 1 rank with 4 threads, against 4.3 s for
+the standard kernel. Memory is the same as the standard method, plus one radial table of
+3(N/2)²+1 doubles for each of G, H and J (skipped for N ≳ 4700, which evaluates directly).
+
+**Checks.** `tests/kernel_regression/gengars_direct.py` computes the brute-force O(N^6)
+convolution with W = B/(2ΣPP) (small N). It agrees with the C code to relative L2 of about
+GengarsEps/3 in double precision. Local must equal the standard `A1` kernel, since W ≡ 1, and
+does to 1e-7. In single precision, the gengars kernels are closer to double than the standard
+ones are (equil 6e-6 vs 5e-5, orthoCMB 2e-5 vs 8e-5 at N = 16), because each gengars piece is
+bounded by O(1) and cancels less.
+
+**Downstream.** `PNG_Combine --set gengars_equil:100` reads `kernel_gengars_equil_y.*` and
+writes `phi_gengars_equil_fNL100_divided_y.*`. To load that in `Zeldovich_MPI`, set every
+`ZD_f_NL_<shape>` to 0 and `ZD_white_noise_name = "phi_gengars_equil_fNL100_divided"`.
+
 ## Conventions and normalization
 
 These are the conventions the output depends on. `PNG_Combine` assumes all of them.
@@ -193,7 +243,7 @@ in `k` overall (`pG + pH + pJ = 0`, true of every shape in the table) do not dep
 **Shape coefficients.** The `equil`, `orthoCMB` and `orthoLSS` term coefficients are copied from
 `kernel_MPI.py`. The `orthoLSS` coefficients assume a scale-invariant spectrum (`n_s = 1`)
 (`kernel_terms.c`). 
-We took these kernel shapes from https://arxiv.org/pdf/2206.01619 which uses the kernel generation approach from https://arxiv.org/pdf/1108.5512 
+We took these kernel shapes from https://arxiv.org/pdf/2206.01619 which uses the kernel generation approach from https://arxiv.org/pdf/1108.5512. 
 
 ## Memory
 
@@ -227,5 +277,6 @@ about 10 GB per rank.
 | [`kernel_params.cpp`](kernel_params.cpp) / `.h` | Reads the `.par` file with ParseHeader |
 | [`kernel_grid.c`](kernel_grid.c) / `.h` | Choosing `M`, `pad_idx`/`kfreq`, pair ownership and pencil layout (`KernelLayout`) |
 | [`kernel_pass.c`](kernel_pass.c) / `.h` | One kernel term: stages A–C, FFT plans, buffers (`KernelPass`) |
-| [`kernel_terms.c`](kernel_terms.c) / `.h` | Shape table (`A1` … `G1`) and the f_NL term coefficients |
+| [`kernel_terms.c`](kernel_terms.c) / `.h` | Shape table (`A1` … `G1`), the f_NL term coefficients, and `KernelProfile` (power-law or Schwinger G/H/J) |
+| [`kernel_gengars.c`](kernel_gengars.c) / `.h` | GENGARS templates (separable B/2f_NL) and the t quadrature rule |
 | [`kernel_io.c`](kernel_io.c) / `.h` | Slice file read/write, Hermitian fix-ups for the y=0 and y=N/2 planes, Nyquist zeroing |

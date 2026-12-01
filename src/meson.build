@@ -78,6 +78,7 @@ if not get_option('abacus_embed')
   kernel_mpi_exe = executable(
     'Kernel_MPI',
     files(
+      'kernel/kernel_gengars.c',
       'kernel/kernel_grid.c',
       'kernel/kernel_io.c',
       'kernel/kernel_main.c',
