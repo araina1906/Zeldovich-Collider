@@ -1,0 +1,3 @@
+logs/
+logs_job_*.out
+__pycache__/

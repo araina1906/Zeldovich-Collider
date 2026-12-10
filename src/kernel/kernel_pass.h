@@ -2,13 +2,16 @@
 #define KERNEL_PASS_H
 
 // ====================================================================================
-// ONE KERNEL TERM:  out += coef * J(k) * Q(k),  Q = FFT[ IFFT(G*phi) * IFFT(H*phi) ]
+// ONE KERNEL TERM:  out += coef * J(k) * Q(k),  Q = FFT[ q(g, h) ],
+//                   g = IFFT(G*phi),  h = IFFT(H*phi),  q = g*h or g^2 + h^2 (kernel_terms.h)
 // ====================================================================================
 //   Stage A (forward exchange, batched over y pairs):
 //       z(k) = (G + iH) * phi at padded positions -> 2D bwd FFT per y-slice
 //       -> pack_slices_to_send_buffer -> Alltoallv into the persistent recv_buffer
+//       (G, H may carry a direction factor T_ab(k^) and a constant: spin2_PNG)
 //   Stage B (per z-slab of my pencils):
-//       unpack (zero for padded y rows) -> 1D bwd FFT in y -> Q = Im(z^2)/2/M^3
+//       unpack (zero for padded y rows) -> 1D bwd FFT in y
+//       -> q = Re z * Im z (Q_PRODUCT, = Im(z^2)/2) or |z|^2 (Q_SUMSQ), times 1/M^3
 //       -> 1D fwd FFT in y -> keep only y_p in [0, N/2] (y crop) in q_half
 //       (q_half lives in recv_buffer: see kernel_pass_init)
 //   Stage C (return exchange, batched over y pairs):

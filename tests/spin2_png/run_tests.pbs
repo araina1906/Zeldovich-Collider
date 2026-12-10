@@ -1,0 +1,137 @@
+#!/bin/bash
+#PBS -N spin2_tests
+#PBS -A Abacus
+#PBS -q debug
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=01:00:00
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# spin2_PNG validation runs (plan: PNG_noise/aniso2_implementation_plan.md, section 4).
+# This job only produces the data; the comparisons are in check_all.sh (login node).
+#
+#   new  = Zeldovich-PNG-charlie-aniso2 (branch aniso2-png: the spin2_PNG changes)
+#   base = Zeldovich-PNG-charlie-base   (91d4139, before the changes)
+#
+#   1  dumps + kernels with png_noise_run.sh (new build, all five shapes):
+#        s2t64 N=128 and N=256 double/float64,  s2t32 N=256 single/float32
+#      and a base dump (s2base N=256 single) to check Phi_gaussian is unchanged
+#   2  Kernel_MPI variants on those dumps, each in its own directory <dump>/var/<tag>/:
+#        base_iso   T1  isotropic kernels from the base build
+#        direct     T3  KERNEL_SPIN2_DIRECT=1 (6 single-component passes)
+#        r<R>z<Z>   T4  R ranks, NumZRanks = Z
+#        pad2N      T4  KernelPadM = 2N
+#        psk        T5  KernelPowerSpecK = 1
+#   3  plane-wave input (planewave.py make), kernels from the double build        T6
+#   4  PNG_Combine via png_noise_run.sh: spin2_PNG:300/-300/0 and local:0         T8
+#   5  (STAGE=estimate) FFTW_ESTIMATE builds (build_estimate.sh), deterministic FFT plans, so the
+#      byte-identity tests are not spoiled by FFTW_MEASURE picking different plans per run:
+#        est_base_iso / est_new_iso   T1  base vs new build, isotropic shapes
+#        est_s2 / est_s2_again        determinism of a rerun
+#        est_psk                      T5  KernelPowerSpecK = 1 vs est_s2
+set -eo pipefail
+HERE=/home/helenshao/InitialConditions/PNG_noise
+NEW=/home/helenshao/InitialConditions/Zeldovich-PNG-charlie-aniso2
+BASE=/home/helenshao/InitialConditions/Zeldovich-PNG-charlie-base
+T=$NEW/tests/spin2_png
+ROOT=/flare/Abacus/helenshao/PNG_test_noise/spin2
+ALL5="local equil orthoCMB orthoLSS spin2_PNG"
+JOBID=${PBS_JOBID%%.*}
+STAGE=${STAGE:-all}          # all | variants (skip step 1, reuse its dumps) | estimate (step 5 only)
+echo "=== $(date) $(hostname) job $JOBID stage $STAGE"
+mkdir -p "$T/logs"
+
+# ---- png_noise_run.sh wrapper (2 ranks x 51 threads per node, files under $ROOT) ----
+noise() { # NAME N PREC FILE_FLOAT64 REPO STEPS SHAPES [COMBINE]
+  local log=$T/logs/noise_${1}_N$2_${6// /-}.log
+  env NAME=$1 N=$2 PREC=$3 FILE_FLOAT64=$4 REPO=$5 STEPS="$6" SHAPES="$7" COMBINE="${8:-}" \
+      BOX=1000 SEED=12345 STORAGE=flare ROOT=$ROOT OVERWRITE=1 COMBINE_PPN=2 \
+      bash "$HERE/png_noise_run.sh" > "$log" 2>&1 || { tail -30 "$log"; echo "FAILED: noise $*"; exit 1; }
+  echo "noise $1 N=$2 $3 [$6] ok"
+}
+
+if [[ $STAGE == all ]]; then
+  noise s2t64  128 double 1 "$NEW"  "dump kernel" "$ALL5"
+  noise s2t64  256 double 1 "$NEW"  "dump kernel" "$ALL5"
+  noise s2t32  256 single 0 "$NEW"  "dump kernel" "$ALL5"
+  noise s2base 256 single 0 "$BASE" "dump"        "local"
+fi
+
+# ---- 2. Kernel_MPI variants (direct mpiexec with a kernel-only .par) ----
+set +u; cd /home/helenshao/InitialConditions/abacus && . ./env/aurora.sh > /dev/null; set -u
+kpar() { # out "f_local f_equil f_orthoCMB f_orthoLSS f_spin2" float64 NumZRanks KernelPowerSpecK KernelPadM(0=default)
+  local f=($2)
+  cat > "$1" <<EOF
+BoxSize = 1000.
+NumZRanks = $4
+ZD_f_NL_local = ${f[0]}
+ZD_f_NL_equil = ${f[1]}
+ZD_f_NL_orthoCMB = ${f[2]}
+ZD_f_NL_orthoLSS = ${f[3]}
+ZD_f_NL_spin2_PNG = ${f[4]}
+ZD_PNG_FileFloat64 = $3
+ZD_n_s = 0.9649
+KernelPowerSpecK = $5
+EOF
+  if [[ $6 -gt 0 ]]; then echo "KernelPadM = $6" >> "$1"; fi
+}
+kern() { # tag repo prec input_dir ranks par [VAR=value ...]   (build: $repo/build/$KB_$prec, KB default pngnoise_dump)
+  local tag=$1 repo=$2 prec=$3 dir=$4 R=$5 par=$6 kb=${KB:-pngnoise_dump}; shift 6
+  local out=$dir/var/$tag th=$((96 / R))
+  (( th > 48 )) && th=48
+  rm -rf "$out"; mkdir -p "$out"
+  ( cd "$out" && env OMP_NUM_THREADS=$th OMP_PLACES=cores OMP_PROC_BIND=close "$@" \
+      mpiexec -n "$R" -ppn "$R" --cpu-bind depth -d "$th" \
+      "$repo/build/${kb}_$prec/src/Kernel_MPI" "$par" --png-dir "$dir" --out-dir "$out" \
+      > "$out/kernel.log" 2>&1 ) || { tail -20 "$out/kernel.log"; echo "FAILED: kern $tag $dir"; exit 1; }
+  echo "kern $tag $(basename "$dir") ($R ranks x $th threads): $(grep -h 'kernel terms' "$out/kernel.log")"
+}
+P=$T/logs/par; mkdir -p "$P"
+DUMPS=("$ROOT/s2t64_L1000_N128_seed12345:128:double:1"
+       "$ROOT/s2t64_L1000_N256_seed12345:256:double:1"
+       "$ROOT/s2t32_L1000_N256_seed12345:256:single:0")
+if [[ $STAGE == estimate ]]; then
+  for d in "${DUMPS[@]}"; do
+    IFS=: read -r dir n prec f64 <<< "$d"
+    tag=N${n}_$prec
+    kpar "$P/${tag}_iso.par"    "1 1 1 1 0" $f64 1 0 0
+    kpar "$P/${tag}_s2.par"     "0 0 0 0 1" $f64 1 0 0
+    kpar "$P/${tag}_s2_psk.par" "0 0 0 0 1" $f64 1 1 0
+    KB=kest kern est_base_iso "$BASE" $prec "$dir" 2 "$P/${tag}_iso.par"
+    KB=kest kern est_new_iso  "$NEW"  $prec "$dir" 2 "$P/${tag}_iso.par"
+    KB=kest kern est_s2       "$NEW"  $prec "$dir" 2 "$P/${tag}_s2.par"
+    KB=kest kern est_s2_again "$NEW"  $prec "$dir" 2 "$P/${tag}_s2.par"
+    KB=kest kern est_psk      "$NEW"  $prec "$dir" 2 "$P/${tag}_s2_psk.par"
+  done
+  echo "=== $(date) estimate runs done"; exit 0
+fi
+for d in "${DUMPS[@]}"; do
+  IFS=: read -r dir n prec f64 <<< "$d"
+  tag=N${n}_$prec
+  kpar "$P/${tag}_iso.par"    "1 1 1 1 0" $f64 1 0 0
+  kpar "$P/${tag}_s2.par"     "0 0 0 0 1" $f64 1 0 0
+  kpar "$P/${tag}_s2_z2.par"  "0 0 0 0 1" $f64 2 0 0
+  kpar "$P/${tag}_s2_z4.par"  "0 0 0 0 1" $f64 4 0 0
+  kpar "$P/${tag}_s2_psk.par" "0 0 0 0 1" $f64 1 1 0
+  kpar "$P/${tag}_s2_pad.par" "0 0 0 0 1" $f64 1 0 $((2 * n))
+  kern base_iso "$BASE" $prec "$dir" 2  "$P/${tag}_iso.par"                       # T1
+  kern direct   "$NEW"  $prec "$dir" 2  "$P/${tag}_s2.par" KERNEL_SPIN2_DIRECT=1  # T3
+  kern r1z1     "$NEW"  $prec "$dir" 1  "$P/${tag}_s2.par"                        # T4
+  kern r4z1     "$NEW"  $prec "$dir" 4  "$P/${tag}_s2.par"
+  kern r16z1    "$NEW"  $prec "$dir" 16 "$P/${tag}_s2.par"
+  kern r16z2    "$NEW"  $prec "$dir" 16 "$P/${tag}_s2_z2.par"
+  kern r16z4    "$NEW"  $prec "$dir" 16 "$P/${tag}_s2_z4.par"
+  kern pad2N    "$NEW"  $prec "$dir" 2  "$P/${tag}_s2_pad.par"
+  kern psk      "$NEW"  $prec "$dir" 2  "$P/${tag}_s2_psk.par"                    # T5
+done
+
+# ---- 3. plane-wave input (T6): double build, float64 files ----
+PW=$ROOT/planewave_N64
+kpar "$P/pw.par" "1 0 0 0 1" 1 1 0 0
+kern pw        "$NEW" double "$PW" 2 "$P/pw.par"
+kern pw_direct "$NEW" double "$PW" 2 "$P/pw.par" KERNEL_SPIN2_DIRECT=1
+
+# ---- 4. PNG_Combine (T8) ----
+noise s2t64 256 double 1 "$NEW" combine "$ALL5" "spin2_PNG:300/-300/0 local:0"
+noise s2t32 256 single 0 "$NEW" combine "$ALL5" "spin2_PNG:300/-300/0 local:0"
+echo "=== $(date) all runs done"

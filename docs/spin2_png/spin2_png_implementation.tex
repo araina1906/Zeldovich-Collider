@@ -1,0 +1,549 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\fs}{f_{\rm NL}^{s=2}}
+\newcommand{\khat}{\hat{k}}
+\newcommand{\vk}{\mathbf{k}}
+\newcommand{\vx}{\mathbf{x}}
+\newcommand{\Ltwo}{\mathcal{L}_2}
+\newcommand{\hMpc}{\,h^{-1}{\rm Mpc}}
+
+\title{Spin-2 (anisotropic) primordial non-Gaussianity in \code{Kernel\_MPI}:\\
+implementation, validation and next steps}
+\author{Helen Shao}
+\date{7 December 2026\\[2pt]
+\small Branch \code{aniso2-png} (worktree \code{Zeldovich-PNG-charlie-aniso2}), based on
+\code{origin/my-edits-on-meson} at \code{91d4139}. Not yet committed.}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+\noindent
+This note documents the shape \code{spin2\_PNG} added to the initial-condition pipeline
+(\code{Zeldovich\_MPI} dump $\to$ \code{Kernel\_MPI} $\to$ \code{PNG\_Combine} $\to$ white noise
+for Abacus). The shape is the spin-2 primordial non-Gaussianity of Yap, Coulton \& Ir\v{s}i\v{c}
+\cite{Yap2026}, generated from their Supplementary Eq.~10. Section~\ref{sec:theory} states the
+template and derives the form that is coded. Sections~\ref{sec:pipeline}--\ref{sec:usage}
+describe the algorithm, the code changes file by file, and how to run it.
+Section~\ref{sec:tests} lists the tests done so far, all of which pass.
+Section~\ref{sec:next} lists what remains, including two normalization questions that only the
+authors of \cite{Yap2026} can settle.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{The shape}\label{sec:theory}
+%======================================================================
+
+\subsection{Definition in the paper}
+
+Yap, Coulton \& Ir\v{s}i\v{c} \cite{Yap2026} parametrize the squeezed limit of the primordial
+bispectrum, $B(\vk_1,\vk_2,\vk_3)=\langle\Phi(\vk_1)\Phi(\vk_2)\Phi(\vk_3)\rangle'$, by an
+expansion in even Legendre polynomials of the angle between the long and the short mode (their
+Eq.~1):
+\begin{equation}\label{eq:paper1}
+  B(\vk_\ell,\vk,-\vk)\;=\;2\sum_{L\ {\rm even}} f_{\rm NL}^{s=L}\,
+  \mathcal{L}_L(\khat_\ell\cdot\khat)\,P(k_\ell)\,P(k) .
+\end{equation}
+$L=0$ is the usual local shape. $L=2$ is the spin-2 shape: the amplitude of small-scale
+fluctuations is modulated by a long mode \emph{according to the direction of the long mode},
+with zero modulation after averaging over directions. Such a term is produced when the
+inflaton couples to additional fields with spin (the ``cosmological collider'' signatures
+\cite{ArkaniHamed2015,Bordin2018,Chen2010}); it leaves no scale-dependent bias in
+isotropically selected tracers and shows up instead in tracers whose selection depends on
+orientation, such as galaxy shapes \cite{Schmidt2015,Akitsu2021,Kurita2023} and, in
+\cite{Yap2026}, the Lyman-$\alpha$ forest and line-of-sight-selected (``designer'') samples.
+
+For initial conditions, \cite{Yap2026} (Supplementary Eq.~10, following Akitsu et
+al.~\cite{Akitsu2021}) build the non-Gaussian potential from a Gaussian one by
+\begin{equation}\label{eq:paper10}
+  \Phi^{\rm NG}(\vx)=\Phi^{\rm G}(\vx)+\frac{2}{3}\,\fs\sum_{ij}
+  \Big[\Phi_{ij}(\vx)^2-\big\langle\Phi_{ij}^2\big\rangle\Big],
+  \qquad
+  \Phi_{ij}(\vx)=\frac{3}{2}\Big[\frac{\partial_i\partial_j}{\nabla^2}-\frac{1}{3}\delta_{ij}\Big]
+  \Phi^{\rm G}(\vx),
+\end{equation}
+where $\delta_{ij}$ is the Kronecker delta and the sum runs over all nine index pairs. Their
+simulations use a modified \code{2LPTIC} \cite{Scoccimarro2012,Coulton2023}, a
+$1\,h^{-3}{\rm Gpc}^3$ box with $1280^3$ particles, and $\fs=0,\pm300$ on 20 matched-phase
+realizations.
+
+\subsection{What Eq.~(\ref{eq:paper10}) is in Fourier space}
+
+Write $\phi\equiv\Phi^{\rm G}$. In Fourier space the operator in $\Phi_{ij}$ is a
+multiplication by the trace-free tidal tensor of the unit wavevector,
+\begin{equation}\label{eq:T}
+  T_{ij}(\khat)=\khat_i\khat_j-\tfrac{1}{3}\delta_{ij},
+  \qquad \Phi_{ij}(\vk)=\tfrac{3}{2}\,T_{ij}(\khat)\,\phi(\vk).
+\end{equation}
+Define the filtered fields $\phi_{ij}(\vx)={\rm IFFT}[T_{ij}\phi]$, so $\Phi_{ij}=\tfrac32\phi_{ij}$.
+The quadratic term of Eq.~(\ref{eq:paper10}) is $\fs\,K(\vx)$ with
+\begin{align}
+  K &= \frac{2}{3}\Big(\frac{3}{2}\Big)^{2}\sum_{ij}\big[\phi_{ij}^2-\langle\phi_{ij}^2\rangle\big]
+  \nonumber\\
+    &= \frac{3}{2}\big[\phi_{xx}^2+\phi_{yy}^2+\phi_{zz}^2\big]
+      +3\big[\phi_{xy}^2+\phi_{xz}^2+\phi_{yz}^2\big]-\text{mean}. \label{eq:K}
+\end{align}
+The factor 3 on the off-diagonal terms is $\tfrac32\times2$, since each off-diagonal pair
+appears twice in the sum. Eq.~(\ref{eq:K}) is the formula that is coded.
+
+The contraction of two tidal tensors is a Legendre polynomial:
+\begin{equation}\label{eq:TT}
+  \sum_{ij}T_{ij}(\khat_1)\,T_{ij}(\khat_2)=(\khat_1\cdot\khat_2)^2-\tfrac13
+  =\tfrac23\,\Ltwo(\khat_1\cdot\khat_2),\qquad \Ltwo(\mu)=\tfrac12(3\mu^2-1).
+\end{equation}
+Hence, in Fourier space,
+\begin{equation}\label{eq:Kk}
+  K(\vk)=\sum_{\vk_1+\vk_2=\vk}\Ltwo(\khat_1\cdot\khat_2)\,\phi(\vk_1)\,\phi(\vk_2)
+  \qquad(\vk\neq0),\qquad K(0)=0 ,
+\end{equation}
+which is the local kernel ($K=\phi^2$) with the weight $1$ replaced by $\Ltwo$. The
+leading-order bispectrum of $\Phi^{\rm NG}=\phi+\fs K$ follows as for the local shape:
+\begin{equation}\label{eq:B}
+  B(\vk_1,\vk_2,\vk_3)=2\,\fs\Big[\Ltwo(\khat_1\!\cdot\!\khat_2)P(k_1)P(k_2)
+  +\Ltwo(\khat_2\!\cdot\!\khat_3)P(k_2)P(k_3)+\Ltwo(\khat_3\!\cdot\!\khat_1)P(k_3)P(k_1)\Big].
+\end{equation}
+
+\paragraph{Squeezed limit and a factor of two.}
+For $\vk_1=\vk_\ell\to0$, $\vk_2=\vk$, $\vk_3\simeq-\vk$, two of the three terms of
+Eq.~(\ref{eq:B}) contribute equally ($\Ltwo$ is even) and the third is suppressed by
+$P(k)/P(k_\ell)$:
+\begin{equation}\label{eq:squeezed}
+  B(\vk_\ell,\vk,-\vk)\;\to\;4\,\fs\,\Ltwo(\khat_\ell\cdot\khat)\,P(k_\ell)\,P(k).
+\end{equation}
+This is the exact analogue of the local result $4f_{\rm NL}P(k_\ell)P(k)$, but it is
+\emph{twice} the $L=2$ term of the paper's Eq.~(\ref{eq:paper1}) as printed. Either
+Eq.~(\ref{eq:paper1}) is written per permutation, or the $\fs$ of Eq.~(\ref{eq:paper1}) is
+twice that of Eq.~(\ref{eq:paper10}). The code implements Eq.~(\ref{eq:paper10}) literally;
+see Section~\ref{sec:open}.
+
+\subsection{Conventions for the potential}\label{sec:conv}
+
+The field that enters the kernel is the one written by the dump pass of \code{Zeldovich\_MPI}
+(\code{src/generation/ZD\_MPI\_generation.c}),
+\begin{equation}
+  \phi(\vk)=+\frac35\sqrt{\frac{P_{\rm prim}(k)}{P_\delta(k)}}\;\delta(\vk),
+\end{equation}
+i.e.\ the primordial Bardeen potential $\phi=+\tfrac35\zeta$ in the matter era, with Fourier
+convention $\phi(\vx)=\sum_\vk\phi(\vk)e^{+i\vk\cdot\vx}$. This is the same field to which the
+local, equilateral and orthogonal kernels are applied, so $\fs$ multiplies the quadratic term
+in the same units as $f_{\rm NL}^{\rm local}$ multiplies $\phi^2$. Ref.~\cite{Yap2026} calls
+$\Phi$ ``the primordial potential'' without stating Bardeen $\Phi$ versus $\zeta$ or its sign.
+If their $\Phi$ is $\zeta$ (or $-\phi$), their $\fs$ maps to ours by a factor $5/3$ (or a sign).
+Because $\fs$ is applied only at the combine step, any such factor is a rescaling of the
+amplitude and never requires recomputing a kernel.
+
+%======================================================================
+\section{Where the shape enters the pipeline}\label{sec:pipeline}
+%======================================================================
+
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+\item \textbf{Dump} (\code{Zeldovich\_MPI} built with \code{DUMP\_GAUSSIAN\_D}): writes the
+  Gaussian potential as $N/2+1$ slices \code{Phi\_gaussian\_y.\{y\}}.
+\item \textbf{Kernel} (\code{Kernel\_MPI}): reads the slices and writes
+  \code{kernel\_<shape>\_y.\{y\}} for every enabled shape. \emph{This is where
+  \code{spin2\_PNG} is computed.} The amplitude does not enter here.
+\item \textbf{Combine} (\code{PNG\_Combine}): writes the white noise
+  $W=s(k)\,[\phi_{\rm G}+f\,K]$ with $s=(5/3)/\sqrt{P_{\rm prim}}$, for each requested
+  amplitude $f$. The files are named\\ \code{phi\_<shape>\_fNL<f>\_divided\_y.\{y\}}.
+\item \textbf{White-noise pass / Abacus}: reads $W$ in place of the random numbers.
+\end{enumerate}
+Only step 2 has new numerics. Steps 1, 3 and 4 only needed to learn the new shape name.
+
+%======================================================================
+\section{Algorithm}\label{sec:algorithm}
+%======================================================================
+
+\subsection{The existing term machinery}
+
+\code{Kernel\_MPI} follows the kernel method of Scoccimarro et al.~\cite{Scoccimarro2012} as
+implemented for Quijote-PNG \cite{Coulton2023}. Every shape is a sum of \emph{terms}; a term is
+\begin{equation}\label{eq:term}
+  {\rm out}(\vk)\mathrel{+}=c\;J(k)\;Q(\vk),\qquad
+  Q={\rm FFT}\big[g(\vx)\,h(\vx)\big],\quad g={\rm IFFT}[G\phi],\ \ h={\rm IFFT}[H\phi],
+\end{equation}
+with $G=|k|^{p_G}$, $H=|k|^{p_H}$, $J=c_J|k|^{p_J}$. The two inverse transforms share one
+complex transform: $z={\rm IFFT}[(G+iH)\phi]$ has $g={\rm Re}\,z$, $h={\rm Im}\,z$ because $g$
+and $h$ are real. The product is formed on a zero-padded $M^3$ grid, $M\ge 3N/2$, which removes
+aliasing of the quadratic term exactly; the $k=0$ mode of $Q$ is set to zero, which is the
+mean subtraction. One term runs in three stages: (A) fill $(G+iH)\phi$ at padded positions,
+2D inverse FFT per $y$-slice, exchange to pencils; (B) 1D inverse FFT in $y$, form $q$, 1D
+forward FFT; (C) exchange back, 2D forward FFT, crop to $N$, accumulate.
+
+\subsection{Two extensions}
+
+\paragraph{(i) Direction factors.} $G$ and $H$ may each carry a constant and one component of
+$T_{ij}$:
+\begin{equation}
+  G(\vk)=c_G\,A_G(\khat)\,|k|^{p_G},\qquad A_G\in\{1,T_{xx},T_{yy},T_{zz},T_{xy},T_{xz},T_{yz}\},
+\end{equation}
+and likewise $H$. $T_{ab}$ is evaluated from the signed integer frequencies $(n_x,n_y,n_z)$
+of the mode, $T_{ab}=n_an_b/n^2-\delta_{ab}/3$, so it depends on neither the box size nor the
+\code{KernelPowerSpecK} option. Two conventions:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+\item $\vk=0$: the factor is $0$ ($\khat$ is undefined; $\phi(0)=0$ anyway).
+\item Any Nyquist plane ($|n_a|=N/2$): the factor is $0$. A Nyquist mode is its own Hermitian
+  mirror in that component, so an off-diagonal $T_{ab}$, which is odd in $k_a$, cannot be
+  represented and the filtered field would not be real. Real dumps are zero on the Nyquist
+  planes, so this only matters for synthetic test inputs.
+\end{itemize}
+\paragraph{(ii) Sum of squares.} Stage B may form
+\begin{equation}
+  q=g^2+h^2=|z|^2\quad(\code{Q\_SUMSQ})\qquad\text{instead of}\qquad q=g\,h\quad(\code{Q\_PRODUCT}).
+\end{equation}
+One complex transform then delivers two squared fields.
+
+\subsection{The spin-2 terms}
+
+With (i) and (ii), Eq.~(\ref{eq:K}) is three terms (Table~\ref{tab:terms}). The $\sqrt2$ on
+$T_{xy}$ lets $T_{zz}^2$ and $2T_{xy}^2$ share a pass and a coefficient:
+\[
+K=\tfrac32\big(\phi_{xx}^2+\phi_{yy}^2\big)+\tfrac32\big(\phi_{zz}^2+2\phi_{xy}^2\big)
++3\big(\phi_{xz}^2+\phi_{yz}^2\big)-\text{mean}.
+\]
+A second, redundant form computes the six components one per pass ($G=H=T_{ab}$,
+\code{Q\_PRODUCT}, coefficients $\tfrac32,\tfrac32,\tfrac32,3,3,3$); it is selected with the
+environment variable \code{KERNEL\_SPIN2\_DIRECT=1} and exists only as a cross-check.
+
+\begin{table}[h]\centering
+\begin{tabular}{llllc}
+\toprule
+Term & $G$ & $H$ & $q$ & coefficient $c$\\
+\midrule
+\code{S2\_XX\_YY} & $T_{xx}$ & $T_{yy}$ & $\phi_{xx}^2+\phi_{yy}^2$ & $3/2$\\
+\code{S2\_ZZ\_XY} & $T_{zz}$ & $\sqrt2\,T_{xy}$ & $\phi_{zz}^2+2\phi_{xy}^2$ & $3/2$\\
+\code{S2\_XZ\_YZ} & $T_{xz}$ & $T_{yz}$ & $\phi_{xz}^2+\phi_{yz}^2$ & $3$\\
+\bottomrule
+\end{tabular}
+\caption{Production terms of \code{spin2\_PNG}. All have $p_G=p_H=p_J=0$, $c_J=1$ and
+\code{Q\_SUMSQ}.}\label{tab:terms}
+\end{table}
+
+\paragraph{Cost.} Three passes, against four for \code{equil}/\code{orthoCMB} and eight for
+\code{orthoLSS}. Passes run one after another into the same buffers, so peak memory equals
+that of a single-term run. At $N=12000$, $M=18000$ this is about 31~TB in total, roughly
+130~GB per node on 240 nodes, as for the existing shapes. Padding is unchanged
+($M\ge3N/2$): the term is quadratic, so the same alias-free condition applies.
+
+\paragraph{Why the axis labels cannot matter.} $K$ sums all six components with weights that
+are symmetric under relabelling the axes, so any consistent assignment of $(x,y,z)$ to the
+array axes gives the same $K$. The slice files are indexed $[z][x]$ per $y$; the code uses the
+same integer frequencies that it already uses for $|k|$.
+
+%======================================================================
+\section{Code changes}\label{sec:code}
+%======================================================================
+
+All paths are relative to the repository root. The numerical change is confined to the first
+three files of Table~\ref{tab:files}.
+
+\begin{table}[h]\centering\small
+\begin{tabular}{@{}p{0.36\textwidth}p{0.60\textwidth}@{}}
+\toprule
+File & Change\\
+\midrule
+\code{src/kernel/kernel\_terms.h} & New enums \code{KernelAngular} (direction factor) and
+  \code{KernelQMode}; \code{KernelShape} gains \code{angG, angH, cG, cH, qmode}; new
+  \code{kernel\_angular()} (evaluates $T_{ab}$) and \code{kernel\_shape\_has\_filter\_factor()};
+  \code{FNL\_SPIN2}, \code{FNL\_COUNT}; \code{kernel\_terms\_for()} takes a flags argument.\\
+\code{src/kernel/kernel\_terms.c} & Term table: the eight isotropic terms unchanged (macro
+  \code{ISO}), three paired and six single spin-2 terms; the \code{FNL\_SPIN2} recipe;
+  name \code{"spin2\_PNG"}.\\
+\code{src/kernel/kernel\_pass.c} & \code{stage\_forward}: multiply $g,h$ by
+  $c\,T_{ab}$ when the shape has a filter factor. \code{stage\_zslab}: \code{Q\_SUMSQ}
+  branch.\\
+\code{src/kernel/kernel\_params.\{h,cpp\}} & Keys generated as
+  \code{ZD\_f\_NL\_<name>} for every shape; numbered \code{found[]} flags replaced by named
+  ones.\\
+\code{src/kernel/kernel\_main.c} & Loops over \code{FNL\_COUNT}; reads
+  \code{KERNEL\_SPIN2\_DIRECT}; banner prints each term's factors and mode.\\
+\code{src/png\_combine/}\newline\code{png\_combine\_main.cpp} & Shape-name list gains \code{spin2\_PNG};
+  literal 4s replaced by the list length. Arithmetic unchanged.\\
+\code{deps/zeldovich\_core} \code{parameters.\{h,cpp\}} & \code{f\_NL\_shape[5]}; key
+  \code{ZD\_f\_NL\_spin2\_PNG} (optional, default 0).\\
+\code{src/generation/}\newline\code{ZD\_MPI\_generation.c},\newline \code{src/utils/zeldovich\_wrapper.cpp} &
+  Shape-name list and bounds check for the white-noise file stem.\\
+\code{src/kernel/README.md} & New section ``Directional terms (spin2\_PNG)''.\\
+\code{tests/spin2\_png/} & Test job and check scripts (Section~\ref{sec:tests}).\\
+\bottomrule
+\end{tabular}
+\caption{Files changed.}\label{tab:files}
+\end{table}
+
+\paragraph{The two numerical edits.} In \code{stage\_forward}, after the existing
+$g=|k|^{p_G}$, $h=|k|^{p_H}$:
+\begin{verbatim}
+if (filter_factor) {
+    const int ix_f = kfreq(ix, N), iy_f = kfreq(y_orig, N),
+              iz_f = kfreq(iz, N);
+    g *= shape->cG * kernel_angular(shape->angG, ix_f, iy_f, iz_f, nyq);
+    h *= shape->cH * kernel_angular(shape->angH, ix_f, iy_f, iz_f, nyq);
+}
+\end{verbatim}
+and in \code{stage\_zslab}, where $z=g+ih$ is in real space:
+\begin{verbatim}
+if (qmode == Q_SUMSQ)  q = (g*g + h*h) * inv_M3;   /* two squares per pass */
+else                   q =  g * h      * inv_M3;   /* unchanged            */
+\end{verbatim}
+\code{filter\_factor} is false for every isotropic term, so the old shapes execute exactly the
+arithmetic they did before (verified bit for bit, test T1). Mirror slices (the $y>N/2$ half,
+built from Hermitian symmetry) need no special handling because $T_{ab}$ is even under
+$\vk\to-\vk$.
+
+\paragraph{Compatibility.} A parameter file without \code{ZD\_f\_NL\_spin2\_PNG} leaves the
+shape off. Older builds ignore the new key silently (the parser skips unknown keys), so an old
+\code{Kernel\_MPI} given a spin-2 request produces no spin-2 kernel and no error. No existing
+key, default or file name changed.
+
+%======================================================================
+\section{Usage}\label{sec:usage}
+%======================================================================
+
+\paragraph{Directly.} Any nonzero value enables the shape in the kernel pass; the value itself
+is applied by the combine step.
+\begin{verbatim}
+# kernel.par
+ZD_f_NL_spin2_PNG = 1
+
+mpiexec -n R Kernel_MPI kernel.par --png-dir DIR
+        # -> kernel_spin2_PNG_y.*
+mpiexec -n R PNG_Combine ... --set spin2_PNG:300,-300
+        # -> phi_spin2_PNG_fNL300_divided_y.*, phi_spin2_PNG_fNL-300_divided_y.*
+\end{verbatim}
+
+\paragraph{With the run script} (\code{PNG\_noise/png\_noise\_run.sh}):
+\begin{verbatim}
+NAME=... N=... BOX=... SEED=... SHAPES="spin2_PNG" COMBINE="spin2_PNG:300/-300" \
+  REPO=<checkout with this branch>  qsub png_noise_run.sh
+\end{verbatim}
+\code{KERNEL\_PSK} has no effect on \code{spin2\_PNG}. Abacus reads the result through the
+existing \code{ZD\_WhiteNoise} keys; no Abacus change is needed.
+
+%======================================================================
+\section{Tests done so far}\label{sec:tests}
+%======================================================================
+
+All tests are scripted in \code{tests/spin2\_png/}. \code{run\_tests.pbs} produces the data
+(PBS jobs 9170331 and 9170484, one node each, no crashes) and \code{check\_all.sh} runs every
+comparison. \textbf{All tests pass.} Test inputs are real dumps with
+$L=1000\hMpc$, seed 12345, at $N=128$ and $256$, in double precision with float64 files and in
+single precision with float32 files, plus one synthetic plane-wave input at $N=64$. ``Base
+build'' means commit \code{91d4139}, before the changes. Differences are quoted as
+$\max|\Delta K|/{\rm rms}(K)$ over all modes.
+
+\begin{table}[h]\centering\small
+\begin{tabular}{@{}lp{0.47\textwidth}p{0.36\textwidth}@{}}
+\toprule
+ & Test & Result\\
+\midrule
+T1 & Isotropic kernels (\code{local}, \code{equil}, \code{orthoCMB}, \code{orthoLSS}) and
+  \code{Phi\_gaussian} from the new build versus the base build &
+  byte-identical ($N=128$, $256$; single and double)\\
+T2 & Production kernel versus an independent \code{numpy} evaluation of
+  Eq.~(\ref{eq:paper10}) with all nine $\Phi_{ij}$ on the padded grid &
+  $6\times10^{-14}$ (double); $8.5\times10^{-5}$ (single; \code{local}: $6.5\times10^{-5}$)\\
+T3 & Three paired passes versus six single-component passes &
+  $\le2.5\times10^{-13}$ (double)\\
+T4 & 1, 4, 16 ranks; \code{NumZRanks} $=1,2,4$; padding $M=2N$ instead of $3N/2$ &
+  $\le3\times10^{-13}$ (double)\\
+T5 & \code{KernelPowerSpecK} $=1$ versus $0$ & byte-identical\\
+T6 & Seven plane waves: $K(\vk_i\pm\vk_j)=2\Ltwo(\mu)a_ia_j^{(*)}$, $K(2\vk_i)=a_i^2$,
+  and no power elsewhere & $1.3\times10^{-15}$\\
+T7a & Direct sum of Eq.~(\ref{eq:Kk}) over all $\vk_1$ at 20 modes (no $T_{ab}$, no FFT, no
+  padding) & $5\times10^{-14}$\\
+T7b & Squeezed response $R(\mu)$, Eq.~(\ref{eq:R}), 40 long modes &
+  follows $\Ltwo(\mu)$: $\chi^2=11.9$ for 10 bins (\code{local}: $R=1$, $\chi^2=10.1$)\\
+T8 & \code{PNG\_Combine} at $f=+300,-300,0$ &
+  $f=0$ file byte-identical to \code{local} $f=0$; $(W_++W_-)/2=W_0$ and
+  $(W_+-W_-)/2f=sK$ to rounding\\
+\bottomrule
+\end{tabular}
+\caption{Validation summary.}\label{tab:tests}
+\end{table}
+
+\paragraph{Notes on individual tests.}
+\begin{itemize}[leftmargin=*,itemsep=3pt]
+\item \textbf{T1, T5 (bit identity).} \code{Kernel\_MPI} plans its FFTs with
+  \code{FFTW\_MEASURE} and no stored wisdom, so the FFT algorithm is chosen by timing and two
+  runs of the \emph{same} binary can differ at rounding level ($10^{-14}$--$10^{-11}$). The
+  bitwise comparisons therefore use extra builds of both code versions with
+  \code{FFTW\_ESTIMATE} (\code{build\_estimate.sh}), whose plans are reproducible; a repeated run
+  is then byte-identical too. With the production binaries the isotropic kernels agree to
+  $\le8\times10^{-11}$.
+\item \textbf{T2 (independent reference).} The reference is written from
+  Eq.~(\ref{eq:paper10}) with nine filtered fields, not from the paired form, so it checks the
+  algebra of Eq.~(\ref{eq:K}) as well as the code. In single precision the error is set by
+  float32 FFTs on the $384^3$ grid and is the same for \code{spin2\_PNG} as for the unchanged
+  \code{local} shape (rms difference $3\times10^{-7}$ for both).
+\item \textbf{T6 (analytic).} For an input made of a few plane waves the kernel is known in
+  closed form from Eq.~(\ref{eq:Kk}); this tests the direction dependence mode by mode,
+  including output modes on the $y=0$ plane, and that no power appears at any other mode.
+\item \textbf{T7 (independent of the implementation).} T7a evaluates the convolution
+  (\ref{eq:Kk}) by brute force, which shares nothing with the implementation except the input
+  file. T7b measures the physical signature. A long mode $\vk_\ell$ contributes
+  $2W(\mu)\phi(\vk_\ell)\phi(\vk-\vk_\ell)$ to $K(\vk)$, with $W=\Ltwo$ for spin-2 and $W=1$
+  for local, so
+  \begin{equation}\label{eq:R}
+    R(\mu)=\frac{\sum{\rm Re}\big[K(\vk)\,\phi^*(\vk-\vk_\ell)\,\phi^*(\vk_\ell)\big]}
+    {\sum2\,|\phi(\vk_\ell)|^2\,|\phi(\vk-\vk_\ell)|^2}\;\longrightarrow\;W(\mu),
+    \qquad\mu=\khat_\ell\cdot\widehat{(\vk-\vk_\ell)} .
+  \end{equation}
+  The measurement (Table~\ref{tab:R}) is a pure quadrupole with no isotropic part, which is the
+  defining property of the shape.
+\item \textbf{Amplitude.} ${\rm rms}(K_{\rm spin2})/{\rm rms}(K_{\rm local})=0.446$ at both
+  $N=128$ and $256$; for random relative directions $\langle\Ltwo^2\rangle^{1/2}=1/\sqrt5=0.447$.
+\item \textbf{Size of the term.} At $f=300$ on the $256^3$ test grid the non-Gaussian term is
+  about $1\%$ of the Gaussian field in rms, so the $\pm300$ pair is well inside the
+  perturbative regime and the $O(f^2)$ terms cancel in the difference of the pair.
+\end{itemize}
+
+\begin{table}[h]\centering\small
+\begin{tabular}{rrrr}
+\toprule
+$\mu$ & $\Ltwo(\mu)$ (bin average) & $R$, \code{spin2\_PNG} & $R$, \code{local}\\
+\midrule
+$-0.9$ & $+0.720$ & $+0.734\pm0.005$ & $1.031\pm0.020$\\
+$-0.7$ & $+0.241$ & $+0.246\pm0.006$ & $1.019\pm0.014$\\
+$-0.5$ & $-0.120$ & $-0.123\pm0.006$ & $1.002\pm0.011$\\
+$-0.3$ & $-0.360$ & $-0.358\pm0.006$ & $1.009\pm0.013$\\
+$-0.1$ & $-0.479$ & $-0.472\pm0.006$ & $1.014\pm0.018$\\
+$+0.1$ & $-0.481$ & $-0.480\pm0.006$ & $1.020\pm0.014$\\
+$+0.3$ & $-0.360$ & $-0.358\pm0.006$ & $0.998\pm0.013$\\
+$+0.5$ & $-0.120$ & $-0.125\pm0.006$ & $1.002\pm0.010$\\
+$+0.7$ & $+0.241$ & $+0.246\pm0.006$ & $1.005\pm0.008$\\
+$+0.9$ & $+0.720$ & $+0.719\pm0.006$ & $1.015\pm0.011$\\
+\bottomrule
+\end{tabular}
+\caption{Squeezed response (test T7b), $N=128$ double, long modes $|n|^2\le6$, short modes
+$N/8\le|n|<3N/8$. Errors are jackknife over the 40 long modes.}\label{tab:R}
+\end{table}
+
+\paragraph{What the tests do and do not establish.} They establish that the code computes
+Eq.~(\ref{eq:paper10}), equivalently Eq.~(\ref{eq:Kk}), to rounding error, independent of
+the parallel layout, and that the existing shapes are untouched. They cannot establish that our
+reading of the paper's normalization and sign conventions matches the authors' code; that
+needs the comparison in Section~\ref{sec:open}.
+
+\paragraph{A pre-existing issue found on the way.} In single precision the \code{orthoLSS}
+kernel of the \emph{base} build is wrong by about $30\%$ at the fundamental modes ($|n|=1$)
+relative to a double-precision build, because its terms cancel there (\code{equil}:
+$4\times10^{-4}$). It is unrelated to \code{spin2\_PNG}, which has no such cancellation, and
+is recorded here only because \code{png\_noise\_run.sh} defaults to single precision.
+
+%======================================================================
+\section{Open questions and next steps}\label{sec:next}
+%======================================================================
+
+\subsection{Questions for the authors}\label{sec:open}
+
+Both are single multiplicative factors on the amplitude given to \code{PNG\_Combine}; neither
+changes a kernel file.
+\begin{enumerate}[leftmargin=*,itemsep=3pt]
+\item \textbf{Factor of two.} Eq.~(\ref{eq:paper10}) gives the squeezed limit
+  (\ref{eq:squeezed}), $4\fs\Ltwo P(k_\ell)P(k)$, while the paper's Eq.~(\ref{eq:paper1}) reads
+  $2\fs\Ltwo P(k_\ell)P(k)$. If Eq.~(\ref{eq:paper1}) defines $\fs$, our amplitude 300 would
+  correspond to their 600.
+\item \textbf{Potential.} Whether $\Phi$ in \cite{Yap2026} is the Bardeen potential with our
+  sign, or $\zeta$ (factor $5/3$), or of opposite sign (Section~\ref{sec:conv}).
+\end{enumerate}
+An email to the first author requesting their seed, parameter file and a small test field has
+been drafted (\code{PNG\_noise/email\_yong\_s2\_request.md}).
+
+\subsection{Remaining tests}
+\begin{description}[leftmargin=*,itemsep=3pt]
+\item[T9: end-to-end Abacus run.] A short $256^3$ run reading the spin-2 white noise through
+  \code{ZD\_WhiteNoise}: confirm the IC log shows the expected file stem, that the measured
+  $B_{L=2}$ of the initial density is $\propto+f$ and flips sign with $f$, and that $P(k)$ of
+  the $\pm$ pair agrees to $O(f^2)$.
+\item[T10: cross-check with the authors' code.] With their test case, compare
+  $\Phi^{\rm NG}$ field by field; failing that, compare the binned bispectrum quadrupole with
+  their Supplementary Fig.~5, whose estimator is (their Eq.~11)
+  $B_{L=2}=\tfrac12[3(\khat_1\!\cdot\!\khat_2)^2-1]\,\Phi(\vk_1)\Phi(\vk_2)\Phi(\vk_3)+{\rm perms}$
+  in six bins over $0.01$--$0.15\,h\,{\rm Mpc}^{-1}$. This is the only test that can fix the
+  conventions of Section~\ref{sec:open}.
+\item[Production-size check.] One kernel-only run at $N=12000$ ($M=18000$, 240 nodes) to
+  confirm wall time (expected about three quarters of an \code{equil} run) and memory before
+  the production noise is written.
+\end{description}
+
+\subsection{Steps to production}
+\begin{enumerate}[leftmargin=*,itemsep=3pt]
+\item Review, then commit the branch \code{aniso2-png} and decide whether to push it to the
+  shared repository.
+\item Fix the amplitude convention from the authors' reply (or run T10).
+\item Generate the production white noise: $L=8000\hMpc$, $N=12000$, cosmology \code{c000},
+  amplitudes $\pm300$ (subject to step 2), phase-matched to the Gaussian box.
+\item Write the Abacus parameter files and confirm the outputs needed for the analysis of
+  \cite{Yap2026}: particle subsamples for line-of-sight selections, and the snapshot redshifts.
+\item Separately from this shape: decide whether \code{orthoLSS} noise should be generated in
+  double precision.
+\end{enumerate}
+
+%======================================================================
+\begin{thebibliography}{99}
+
+\bibitem{Yap2026}
+Y.~S. Yap, W.~R. Coulton and V.~Ir\v{s}i\v{c},
+``Tide-and-Seek: Anisotropic scale-dependent bias in the Lyman-alpha forest and designer
+samples,'' \href{https://arxiv.org/abs/2609.35713}{arXiv:2609.35713} (2026).
+
+\bibitem{Akitsu2021}
+K.~Akitsu, T.~Kurita, T.~Nishimichi, M.~Takada and S.~Tanaka,
+``Imprint of anisotropic primordial non-Gaussianity on halo intrinsic alignments in
+simulations,'' Phys.\ Rev.\ D \textbf{103}, 083508 (2021),
+\href{https://arxiv.org/abs/2007.03670}{arXiv:2007.03670}.
+
+\bibitem{Scoccimarro2012}
+R.~Scoccimarro, L.~Hui, M.~Manera and K.~C. Chan,
+``Large-scale bias and efficient generation of initial conditions for non-local primordial
+non-Gaussianity,'' Phys.\ Rev.\ D \textbf{85}, 083002 (2012),
+\href{https://arxiv.org/abs/1108.5512}{arXiv:1108.5512}.
+
+\bibitem{Coulton2023}
+W.~R. Coulton, F.~Villaescusa-Navarro, D.~Jamieson, M.~Baldi, G.~Jung, D.~Karagiannis,
+M.~Liguori, L.~Verde and B.~D. Wandelt,
+``Quijote-PNG: Simulations of primordial non-Gaussianity and the information content of the
+matter field power spectrum and bispectrum,'' Astrophys.\ J.\ \textbf{943}, 64 (2023),
+\href{https://arxiv.org/abs/2206.01619}{arXiv:2206.01619}.
+
+\bibitem{ArkaniHamed2015}
+N.~Arkani-Hamed and J.~Maldacena,
+``Cosmological collider physics,''
+\href{https://arxiv.org/abs/1503.08043}{arXiv:1503.08043} (2015).
+
+\bibitem{Bordin2018}
+L.~Bordin, P.~Creminelli, A.~Khmelnitsky and L.~Senatore,
+``Light particles with spin in inflation,'' JCAP \textbf{10}, 013 (2018),
+\href{https://arxiv.org/abs/1806.10587}{arXiv:1806.10587}.
+
+\bibitem{Chen2010}
+X.~Chen and Y.~Wang,
+``Quasi-single field inflation and non-Gaussianities,'' JCAP \textbf{04}, 027 (2010),
+\href{https://arxiv.org/abs/0911.3380}{arXiv:0911.3380}.
+
+\bibitem{Schmidt2015}
+F.~Schmidt, N.~E. Chisari and C.~Dvorkin,
+``Imprint of inflation on galaxy shape correlations,'' JCAP \textbf{10}, 032 (2015),
+\href{https://arxiv.org/abs/1506.02671}{arXiv:1506.02671}.
+
+\bibitem{Kurita2023}
+T.~Kurita and M.~Takada,
+``Constraints on anisotropic primordial non-Gaussianity from intrinsic alignments of SDSS-III
+BOSS galaxies,'' Phys.\ Rev.\ D \textbf{108}, 083533 (2023),
+\href{https://arxiv.org/abs/2302.02925}{arXiv:2302.02925}.
+
+\end{thebibliography}
+
+\end{document}

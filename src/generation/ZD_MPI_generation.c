@@ -185,10 +185,11 @@ static inline void store_prim_conj( //Charlie: this function enforces Hermitian 
 
 // ====================================================================================
 // Generates one pair of conjugate Y-slices (primary + mirror) in Fourier space
-// Charlie: f_NL shape names, indexed like ZD_f_NL_local/equil/orthoCMB/orthoLSS (f_NL_shape[0..3]).
-// Must match kShapeNames in png_combine/png_combine_main.cpp, which writes the files
-// the LOAD_WHITE_NOISE_FROM_FILE reader opens.
-static const char *fnl_shape_names[4] = {"local", "equil", "orthoCMB", "orthoLSS"};
+// Charlie: f_NL shape names, indexed like ZD_f_NL_local/equil/orthoCMB/orthoLSS/spin2_PNG
+// (f_NL_shape[0..4]). Must match kShapeNames in png_combine/png_combine_main.cpp, which writes
+// the files the LOAD_WHITE_NOISE_FROM_FILE reader opens.
+static const char *fnl_shape_names[] = {"local", "equil", "orthoCMB", "orthoLSS", "spin2_PNG"};
+#define FNL_NUM_SHAPES ((int)(sizeof(fnl_shape_names) / sizeof(fnl_shape_names[0])))
 
 // ZD_PNG_DIR, default "png_slices"
 static const char *zd_png_dir(ParametersHandle params_handle) {
@@ -215,7 +216,7 @@ int zd_white_noise_path_prefix(ParametersHandle params_handle, char *buf, size_t
 
     int nshapes = 0, shape_on = -1;
     char shape_list[128] = "";
-    for (int shape = 0; shape < 4; shape++) {
+    for (int shape = 0; shape < FNL_NUM_SHAPES; shape++) {
         if (params_handle == NULL || zeldovich_params_get_f_NL_shape(params_handle, shape) == 0.0) continue;
         nshapes++;
         shape_on = shape;
@@ -235,7 +236,7 @@ int zd_white_noise_path_prefix(ParametersHandle params_handle, char *buf, size_t
     }
     if (nshapes == 0 && name == NULL) {
         snprintf(err, errlen, "LOAD_WHITE_NOISE_FROM_FILE: no f_NL shape is set (ZD_f_NL_local/equil/"
-                 "orthoCMB/orthoLSS) and no ZD_white_noise_name is given; set exactly one of them");
+                 "orthoCMB/orthoLSS/spin2_PNG) and no ZD_white_noise_name is given; set exactly one of them");
         return 1;
     }
 

@@ -54,7 +54,7 @@ match the dump run or `PNG_Combine`, because files are keyed by y only.
 |---|---|---|
 | `BoxSize` | yes | Box size; sets `kfund = 2*pi/BoxSize` |
 | `NumZRanks` | yes | z-dimension of the rank grid (same Cartesian topology as `Zeldovich_MPI`) |
-| `ZD_f_NL_local`, `ZD_f_NL_equil`, `ZD_f_NL_orthoCMB`, `ZD_f_NL_orthoLSS` | at least one nonzero | Every nonzero shape is computed, one after another |
+| `ZD_f_NL_local`, `ZD_f_NL_equil`, `ZD_f_NL_orthoCMB`, `ZD_f_NL_orthoLSS`, `ZD_f_NL_spin2_PNG` | at least one nonzero | Every nonzero shape is computed, one after another |
 | `ZD_PNG_DIR` | no (default `png_slices`) | Input directory, also the default output directory |
 | `KernelPadM` | no | Padded FFT grid size `M` (see [Padding](#padding)) |
 | `ZD_PNG_FileFloat64` | no (default `0`) | `1` writes the kernel files as float64, `0` as float32 |
@@ -74,6 +74,7 @@ Command-line arguments override environment variables, which override the parame
 | `--pad-2N` / `KERNEL_PAD_2N=1` | Default `M = 2N`, as in `kernel_MPI.py` |
 | `KERNEL_PAD_M=<M>` | Explicit `M`; overrides `KernelPadM` and the default |
 | `KERNEL_ZERO_NYQUIST=1` | Zero the `kx`, `ky`, `kz = N/2` modes of phi before computing kernels |
+| `KERNEL_SPIN2_DIRECT=1` | Test: compute `spin2_PNG` with six single-component passes instead of the three paired ones (same result to rounding) |
 | `KERNEL_ONLY_TERM=<A1\|C1\|...>` | Debug: run one term with coefficient 1 and write `kernel_<term>_y.{y}` |
 | `KERNEL_FORCE_STAGED_A2A=1` | Test: force the point-to-point (MPI 3) Alltoallv path instead of `MPI_Alltoallv_c` |
 
@@ -82,7 +83,7 @@ Command-line arguments override environment variables, which override the parame
 | | Files | Notes |
 |---|---|---|
 | In | `<PNG_DIR>/Phi_gaussian_y.{y}`, y = 0 … N/2 | `N` is detected from the size of `Phi_gaussian_y.0` |
-| Out | `<OUT_DIR>/kernel_<shape>_y.{y}`, y = 0 … N/2 | `<shape>` is `local`, `equil`, `orthoCMB` or `orthoLSS` |
+| Out | `<OUT_DIR>/kernel_<shape>_y.{y}`, y = 0 … N/2 | `<shape>` is `local`, `equil`, `orthoCMB`, `orthoLSS` or `spin2_PNG` |
 
 Each file is one N×N complex slice of interleaved `(real, imag)` values, x fastest and then z, so
 element `(x, z)` is at index `z*N + x`. Only the slices with y ≤ N/2 are stored; the other half
@@ -104,6 +105,9 @@ out += coef * J(k) * Q(k),   Q = FFT[ IFFT(G*phi) * IFFT(H*phi) ]
 G = |k|^pG,   H = |k|^pH,   J = cJ * |k|^pJ
 ```
 
+(`spin2_PNG` extends this with direction factors and a sum-of-squares product; see
+[Directional terms](#directional-terms-spin2_png).)
+
 and each f_NL type is a weighted sum of these terms (from [`kernel_terms.c`](kernel_terms.c)):
 
 | f_NL type | Terms |
@@ -112,9 +116,54 @@ and each f_NL type is a weighted sum of these terms (from [`kernel_terms.c`](ker
 | equil | `-3 A1 - 6 C1 + 4 B1 + 2 B2` |
 | orthoCMB | `-9 A1 - 24 C1 + 10 B1 + 8 B2` |
 | orthoLSS | `A1, C1, B1, B2, D1, E2, F1, G1`, with coefficients derived for a scale-invariant spectrum |
+| spin2_PNG | `1.5 S2_XX_YY + 1.5 S2_ZZ_XY + 3 S2_XZ_YZ` (direct form: `1.5 (S2_XX + S2_YY + S2_ZZ) + 3 (S2_XY + S2_XZ + S2_YZ)`) |
 
 The two inverse FFTs share a single complex transform: `z = (G + iH) * phi`, and then
 `Q = Im(z^2) / 2`.
+
+### Directional terms (spin2_PNG)
+
+`spin2_PNG` is the spin-2 (quadrupolar) shape of arXiv:2609.35713, Supplementary Eq. 10:
+
+```
+Φ_NG = φ + (2/3) f Σ_ij [Φ_ij² − <Φ_ij²>],   Φ_ij = (3/2) T_ij φ,   T_ij(k̂) = k̂_i k̂_j − δ_ij/3
+```
+
+`T_ij` is the trace-free tidal tensor (`δ_ij` is the Kronecker delta), so `Φ_ij` is the
+trace-free part of `∂_i ∂_j ∇⁻² φ`. Writing out the symmetric sum,
+
+```
+K = (3/2) [Φ_xx'² + Φ_yy'² + Φ_zz'²] + 3 [Φ_xy'² + Φ_xz'² + Φ_yz'²] − mean,    Φ_ij' = IFFT[T_ij φ]
+```
+
+(the `(2/3)(3/2)² = 3/2` and the factor 2 from the off-diagonal duplicates are in the coefficients).
+In Fourier space the kernel is `Σ_ij T_ij(k̂1) T_ij(k̂2) = (2/3) L_2(k̂1·k̂2)`, so
+`K(k) = f Σ L_2(μ) φ(k1) φ(k2)` and the bispectrum is `B_Φ = 2 f L_2(μ_12) P_Φ(k1) P_Φ(k2) + 2 perms`.
+
+Two extensions of the term model make this possible, both in `KernelShape` (`kernel_terms.h`):
+
+- **Direction factors.** `G` and `H` may each carry a constant and one component of `T`:
+  `G = cG · T_angG(k̂) · |k|^pG` (and likewise `H`). `kernel_angular()` evaluates `T_ab` from the
+  integer frequencies, so it does not depend on `BoxSize` or `KernelPowerSpecK`. It is zero at
+  `k = 0` and on every Nyquist plane: the off-diagonal components are odd in `k_a`, which the
+  self-conjugate Nyquist modes cannot represent, and real dumps are zero there anyway. Shapes with
+  no direction factor and `cG = cH = 1` skip this branch, so the isotropic shapes run exactly the
+  arithmetic they did before.
+- **Sum of squares.** With `qmode = Q_SUMSQ`, stage B forms `q = Re(z)² + Im(z)² = g² + h²` instead
+  of `Re(z) Im(z) = g h`. One complex transform therefore carries two squared components.
+
+The production path pairs the six components into three passes (`S2_XX_YY`: `T_xx`, `T_yy`;
+`S2_ZZ_XY`: `T_zz`, `√2 T_xy`; `S2_XZ_YZ`: `T_xz`, `T_yz`), so `spin2_PNG` costs three terms, fewer
+than `equil`. `KERNEL_SPIN2_DIRECT=1` runs the six components one per pass (as `Q_SUMSQ` with
+`H = 0`) as a cross-check. Both forms need no memory beyond a single-term run.
+
+**Normalization.** The kernel acts on the same `φ` as the other shapes: `Phi_gaussian` is the
+Bardeen potential `φ = +(3/5) ζ` in the convention above, and `PNG_Combine` writes
+`s (φ_G + f K)` as for `local`. `f` (`ZD_f_NL_spin2_PNG`, `PNG_Combine --set spin2_PNG:<f>`) therefore
+multiplies the quadratic term in the same units as `f_NL^local` multiplies `φ²`. If the paper's
+potential is `ζ` or `−φ` rather than our `φ`, its `f` maps to ours by the matching factor
+(`(5/3)` or a sign); this is still to be confirmed with the authors. Tests (direct vs paired passes, an independent numpy evaluation of
+Eq. 10, analytic plane-wave inputs, rank/pad/PsK independence) are in `tests/spin2_png/`.
 
 ### Padding
 
@@ -216,6 +265,11 @@ about 10 GB per rank.
 - `R ≤ N/2 + 1`: each rank must own at least one conjugate pair of y-slices.
 - The `M²` per-rank buffers above set the largest `N` that fits on a node, however many ranks are used.
 - The `orthoLSS` template is only exact for `n_s = 1`.
+- In single precision the `equil`, `orthoCMB` and especially `orthoLSS` kernels have large
+  relative errors at the fundamental modes (`|n| = 1`), where their terms cancel; at `N = 256`,
+  `orthoLSS` at `|n| = 1` is off by ~30% compared with a double-precision build (`equil` ~4e-4).
+  `local` and `spin2_PNG` have no such cancellation (~1e-4 of rms everywhere). Use a double build when
+  the lowest modes matter for those shapes.
 - Slice files have no header, so their type is inferred from their size. A truncated float64 file
   of exactly half the size would be read as float32.
 
@@ -227,5 +281,5 @@ about 10 GB per rank.
 | [`kernel_params.cpp`](kernel_params.cpp) / `.h` | Reads the `.par` file with ParseHeader |
 | [`kernel_grid.c`](kernel_grid.c) / `.h` | Choosing `M`, `pad_idx`/`kfreq`, pair ownership and pencil layout (`KernelLayout`) |
 | [`kernel_pass.c`](kernel_pass.c) / `.h` | One kernel term: stages A–C, FFT plans, buffers (`KernelPass`) |
-| [`kernel_terms.c`](kernel_terms.c) / `.h` | Shape table (`A1` … `G1`) and the f_NL term coefficients |
+| [`kernel_terms.c`](kernel_terms.c) / `.h` | Shape table (`A1` … `G1`, `S2_*`), direction factors `kernel_angular()`, and the f_NL term coefficients |
 | [`kernel_io.c`](kernel_io.c) / `.h` | Slice file read/write, Hermitian fix-ups for the y=0 and y=N/2 planes, Nyquist zeroing |

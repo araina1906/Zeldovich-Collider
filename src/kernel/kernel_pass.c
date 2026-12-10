@@ -124,6 +124,8 @@ static inline double k_eff(const KernelPass *P, double kk)
 
 // ====================================================================================
 // Stage A: y-slices (k space) -> (G + iH)*phi padded -> 2D bwd FFT -> Alltoallv
+// This is where the filters are applied to the phi field. Then the first part of iFFT 
+// (2D iFFT) is performed.
 // ====================================================================================
 
 static void stage_forward(KernelPass *P, const KernelShape *shape)
@@ -137,6 +139,11 @@ static void stage_forward(KernelPass *P, const KernelShape *shape)
     int64_t *recvcounts = (int64_t*)calloc(R, sizeof(int64_t));
     int64_t *rdispls    = (int64_t*)calloc(R, sizeof(int64_t));
     int64_t *cursor     = (int64_t*)calloc(R, sizeof(int64_t));
+
+    // Direction factors / constants on G and H (spin2_PNG). The isotropic shapes skip this
+    // branch, so their arithmetic, and therefore their output, is unchanged.
+    const int filter_factor = kernel_shape_has_filter_factor(shape);
+    const int nyq = N / 2;
 
     // [slice][z][x] on the padded grid (Y_SLICE layout with narray = 1)
     fftw_complex_t *local_y_slices = kernel_alloc_complex(2 * plane, "local_y_slices");
@@ -177,6 +184,15 @@ static void stage_forward(KernelPass *P, const KernelShape *shape)
                         double k = k_eff(P, kx*kx + ky*ky + kz*kz);
                         double g = kpow(k, shape->pG);
                         double h = kpow(k, shape->pH);
+                        if (filter_factor) {
+                            // T_ab(k^) from the signed integer frequencies of this mode
+                            // (mirror slices have ky = kfreq(N - y_p) < 0; T_ab is even in k)
+                            const int ix_f = kfreq(ix, N), iy_f = kfreq(y_orig, N), iz_f = kfreq(iz, N);
+                            // kernel_angular computes the tidal factor for one fourier mode. need the mode's (nx, ny, nz)
+                            // and return the correct tidal prefactor for the given label (angG or angH)
+                            g *= shape->cG * kernel_angular(shape->angG, ix_f, iy_f, iz_f, nyq);
+                            h *= shape->cH * kernel_angular(shape->angH, ix_f, iy_f, iz_f, nyq);
+                        }
                         // G*phi + i*H*phi
                         fftw_complex_t *d = &dst[(size_t)pz * M + pad_idx(ix, N, M)];
                         (*d)[0] = (real_t)(g * vr - h * vi);
@@ -233,7 +249,7 @@ static void stage_forward(KernelPass *P, const KernelShape *shape)
 // Stage B: per z-slab, unpack -> 1D bwd FFT (y) -> Q = g*h -> 1D fwd FFT -> y crop
 // ====================================================================================
 
-static void stage_zslab(KernelPass *P)
+static void stage_zslab(KernelPass *P, KernelQMode qmode)
 {
     const KernelLayout *K = P->K;
     const int N = K->N, M = K->M;
@@ -265,11 +281,21 @@ static void stage_zslab(KernelPass *P)
 
             FFTW_EXECUTE_DFT(P->plan1d_bwd, line, line);
 
-            // z = g + i h with g, h real  =>  g*h = Im(z^2)/2 ; single 1/M^3 normalization
-            for (int y = 0; y < M; y++) {
-                double q = (double)line[y][0] * (double)line[y][1] * inv_M3;
-                line[y][0] = (real_t)q;
-                line[y][1] = 0.0;
+            // z = g + i h with g, h real. Single 1/M^3 normalization.
+            //   Q_PRODUCT: q = g*h       = Im(z^2)/2
+            //   Q_SUMSQ:   q = g^2 + h^2 = |z|^2      (two squared fields in one pass)
+            if (qmode == Q_SUMSQ) {
+                for (int y = 0; y < M; y++) {
+                    const double g = (double)line[y][0], h = (double)line[y][1];
+                    line[y][0] = (real_t)((g * g + h * h) * inv_M3);
+                    line[y][1] = 0.0;
+                }
+            } else {
+                for (int y = 0; y < M; y++) {
+                    double q = (double)line[y][0] * (double)line[y][1] * inv_M3;
+                    line[y][0] = (real_t)q;
+                    line[y][1] = 0.0;
+                }
             }
 
             FFTW_EXECUTE_DFT(P->plan1d_fwd, line, line);
@@ -384,6 +410,6 @@ static void stage_return(KernelPass *P, const KernelShape *shape, double coef)
 void run_kernel_term(KernelPass *P, const KernelShape *shape, double coef)
 {
     stage_forward(P, shape);
-    stage_zslab(P);
+    stage_zslab(P, shape->qmode);
     stage_return(P, shape, coef);
 }

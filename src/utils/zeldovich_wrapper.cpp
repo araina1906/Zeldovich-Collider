@@ -210,8 +210,9 @@ double zeldovich_params_get_f_NL(ParametersHandle params) {
 }
 
 double zeldovich_params_get_f_NL_shape(ParametersHandle params, int i) {
-    if (!params || i < 0 || i >= 4) return 0.0;
+    if (!params || i < 0) return 0.0;
     ZeldovichParameters* p = static_cast<ZeldovichParameters*>(params);
+    if (i >= (int)(sizeof(p->f_NL_shape) / sizeof(p->f_NL_shape[0]))) return 0.0;
     return p->f_NL_shape[i];
 }
 

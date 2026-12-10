@@ -45,7 +45,10 @@
 
 namespace fs = std::filesystem;
 
-static const char *kShapeNames[4] = {"local", "equil", "orthoCMB", "orthoLSS"};
+// f_NL shapes, in the FnlType order of Kernel_MPI (kernel/kernel_terms.h, fnl_type_name): keep in
+// step with it, since the kernel file names kernel_<shape>_y.<y> come from there.
+static const char *kShapeNames[] = {"local", "equil", "orthoCMB", "orthoLSS", "spin2_PNG"};
+static constexpr int kNumShapes = sizeof(kShapeNames) / sizeof(kShapeNames[0]);
 
 #define FAIL(...) do { fprintf(stderr, "[PNG_Combine] ERROR: " __VA_ARGS__); fflush(stderr); \
                        MPI_Abort(MPI_COMM_WORLD, 1); } while (0)
@@ -58,7 +61,7 @@ struct OutputSet {
 
 static int shape_index(const std::string &s)
 {
-    for (int i = 0; i < 4; i++) if (s == kShapeNames[i]) return i;
+    for (int i = 0; i < kNumShapes; i++) if (s == kShapeNames[i]) return i;
     return -1;
 }
 
@@ -132,7 +135,11 @@ int main(int argc, char **argv)
             std::string spec = argv[++i];
             size_t colon = spec.find(':');
             int sh = (colon == std::string::npos) ? -1 : shape_index(spec.substr(0, colon));
-            if (sh < 0) FAIL("--set %s: expected <local|equil|orthoCMB|orthoLSS>:<f_NL>[,<f_NL>...]\n", spec.c_str());
+            if (sh < 0) {
+                std::string names;
+                for (int i = 0; i < kNumShapes; i++) names += (i ? "|" : "") + std::string(kShapeNames[i]);
+                FAIL("--set %s: expected <%s>:<f_NL>[,<f_NL>...]\n", spec.c_str(), names.c_str());
+            }
             std::string list = spec.substr(colon + 1);
             size_t pos = 0;
             while (pos <= list.size()) {
@@ -177,7 +184,7 @@ int main(int argc, char **argv)
     if (N <= 0 || N % 2 != 0) FAIL("N = %d from the parameter file must be positive and even\n", N);
     PowerSpectrumHandle ps_prim = load_primordial(params, rank);
 
-    bool shape_used[4] = {false, false, false, false};
+    bool shape_used[kNumShapes] = {};
     for (auto &o : sets) shape_used[o.shape] = true;
     const int nplanes = Nhalf + 1;
     const size_t nvals = (size_t)N * (size_t)N;
@@ -208,7 +215,7 @@ int main(int argc, char **argv)
     std::string first_bad, first_existing;
     for (int y : my_planes) {
         std::vector<std::string> ins = {path_of(in_dir, "Phi_gaussian", y)};
-        for (int s = 0; s < 4; s++) if (shape_used[s]) ins.push_back(path_of(in_dir, std::string("kernel_") + kShapeNames[s], y));
+        for (int s = 0; s < kNumShapes; s++) if (shape_used[s]) ins.push_back(path_of(in_dir, std::string("kernel_") + kShapeNames[s], y));
         for (auto &p : ins) {
             int fmt = png_slice_format(p.c_str(), nvals);
             if (fmt != PNG_SLICE_F32 && fmt != PNG_SLICE_F64) { if (!bad_inputs++) first_bad = p; }
@@ -281,7 +288,7 @@ int main(int argc, char **argv)
         double t2 = MPI_Wtime();
         t_comp += t2 - t1;
 
-        for (int sh = 0; sh < 4; sh++) {
+        for (int sh = 0; sh < kNumShapes; sh++) {
             if (!shape_used[sh]) continue;
             double t3 = MPI_Wtime();
             std::string pk = path_of(in_dir, std::string("kernel_") + kShapeNames[sh], y);

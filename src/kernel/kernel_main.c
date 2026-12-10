@@ -5,7 +5,7 @@
  *     <PNG_DIR>/Phi_gaussian_y.{y}        y = 0 .. N/2
  * computes every f_NL kernel enabled in the .par file (nonzero ZD_f_NL_<shape>), one shape
  * at a time reusing the same output buffers, and writes
- *     <OUT_DIR>/kernel_<shape>_y.{y}      shape = local, equil, orthoCMB, orthoLSS
+ *     <OUT_DIR>/kernel_<shape>_y.{y}      shape = local, equil, orthoCMB, orthoLSS, spin2_PNG
  *                                         (default OUT_DIR = PNG_DIR)
  * for PNG_Combine. Files are keyed by y only, so the rank count here need not match the
  * Zeldovich_MPI dump run or PNG_Combine.
@@ -15,7 +15,7 @@
  *   --pad-2N                         default M = 2N, as in kernel_MPI.py (same as KERNEL_PAD_2N=1)
  *
  * Par keys:   BoxSize, NumZRanks, ZD_f_NL_local, ZD_f_NL_equil, ZD_f_NL_orthoCMB,
- *             ZD_f_NL_orthoLSS, optional ZD_PNG_DIR (default "png_slices"),
+ *             ZD_f_NL_orthoLSS, ZD_f_NL_spin2_PNG, optional ZD_PNG_DIR (default "png_slices"),
  *             optional KernelPadM (padded grid size M)
  *             Read with ParseHeader (kernel_params.h); expand a .par2 to .par first, as Abacus
  *             does (GenParam, or scripts/par2_to_par.py -- see 1rank-run-cosm500/run.sh).
@@ -28,6 +28,8 @@
  *   KERNEL_ZERO_NYQUIST=1            zero the kx/ky/kz = N/2 modes of phi before the kernels
  *   KERNEL_ONLY_TERM=<A1|C1|...>     debug: run only this term with coef 1 (output = J*Q),
  *                                    written to kernel_<term>_y.{y}
+ *   KERNEL_SPIN2_DIRECT=1            test: spin2_PNG from 6 single-component passes (q = T_ab^2)
+ *                                    instead of the 3 paired passes (q = g^2 + h^2); same kernel
  *   KERNEL_FORCE_STAGED_A2A=1        test: force the point-to-point (MPI 3) Alltoallv path
  *
  * Precision follows precision.h (real_t / fftw_complex_t): single by default, double
@@ -107,6 +109,7 @@ int main(int argc, char **argv)
     const int zero_nyquist = env_int("KERNEL_ZERO_NYQUIST", 0);
     const int pad_M_env = env_int("KERNEL_PAD_M", -1);
     const char *only_term = getenv("KERNEL_ONLY_TERM");
+    const int term_flags = env_int("KERNEL_SPIN2_DIRECT", 0) ? KERNEL_TERMS_SPIN2_DIRECT : 0;
 
     // ==================================================================================
     // Rank 0: parameters, slice directories, N -> broadcast
@@ -128,7 +131,7 @@ int main(int argc, char **argv)
     MPI_Bcast(&kp, sizeof(kp), MPI_BYTE, 0, MPI_COMM_WORLD);
 
     if (hdr[0] != 0) FAIL("cannot read parameter file %s\n", param_file);
-    if (!kp.found[0] || !kp.found[1]) FAIL("%s must define BoxSize and NumZRanks\n", param_file);
+    if (!kp.found_box_size || !kp.found_num_z_ranks) FAIL("%s must define BoxSize and NumZRanks\n", param_file);
     if (kp.powerspec_k && !kp.found_n_s) FAIL("KernelPowerSpecK = 1 needs ZD_n_s in %s\n", param_file);
     const double k_exp = kp.powerspec_k ? (4.0 - kp.n_s) / 3.0 : 1.0;
     const char *png_dir = kp.png_dir;
@@ -144,7 +147,7 @@ int main(int argc, char **argv)
     if (num_ranks > N / 2 + 1) FAIL("num_ranks=%d > N/2+1=%d\n", num_ranks, N / 2 + 1);
 
     int M = kernel_choose_pad_M(N, pad_2N);
-    if (kp.found[6] && kp.pad_M > 0) M = (int)kp.pad_M;
+    if (kp.found_pad_M && kp.pad_M > 0) M = (int)kp.pad_M;
     if (pad_M_env > 0) M = pad_M_env;
     if (M < N || (M % 4) != 0 || ((M - N) % 2) != 0) {
         FAIL("padded size M=%d invalid: need M >= N=%d, M %% 4 == 0, (M - N) even\n", M, N);
@@ -153,11 +156,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "[Kernel_MPI] WARNING: M=%d < 3N/2=%d: the quadratic product will alias\n", M, 3 * N / 2);
     }
 
-    // f_NL selection: every nonzero of (local, equil, orthoCMB, orthoLSS) is computed, one
-    // after another, each into its own kernel_<shape>_y.{y} files
-    FnlType active[4];
+    // f_NL selection: every nonzero ZD_f_NL_<shape> (local, equil, orthoCMB, orthoLSS,
+    // spin2_PNG) is computed, one after another, each into its own kernel_<shape>_y.{y} files
+    FnlType active[FNL_COUNT];
     int num_active = 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < FNL_COUNT; i++) {
         if (kp.fnl[i] != 0.0) active[num_active++] = (FnlType)i;
     }
     const int debug_term = (only_term != NULL && only_term[0] != '\0');
@@ -167,7 +170,7 @@ int main(int argc, char **argv)
         if (only_id < 0) FAIL("KERNEL_ONLY_TERM=%s is not a kernel shape name\n", only_term);
         num_active = 1;   // one pass, terms set in the loop below
     }
-    if (num_active == 0) FAIL("all of ZD_f_NL_local/equil/orthoCMB/orthoLSS are zero (or missing)\n");
+    if (num_active == 0) FAIL("all of ZD_f_NL_local/equil/orthoCMB/orthoLSS/spin2_PNG are zero (or missing)\n");
 
     // ==================================================================================
     // Topology (same Cartesian grid as Zeldovich_MPI) + layout
@@ -190,8 +193,9 @@ int main(int argc, char **argv)
             printf("  k -> |k| (scale-invariant kernels)\n");
         printf("  ranks=%d (size_x=%d x size_z=%d), OMP threads/rank=%d\n",
                num_ranks, size_x, size_z, omp_get_max_threads());
-        printf("  precision=%s, batches=%d, pad_2N=%d, zero_nyquist=%d\n",
-               PRECISION_NAME, K.num_batches, pad_2N, zero_nyquist);
+        printf("  precision=%s, batches=%d, pad_2N=%d, zero_nyquist=%d, spin2_direct=%d\n",
+               PRECISION_NAME, K.num_batches, pad_2N, zero_nyquist,
+               (term_flags & KERNEL_TERMS_SPIN2_DIRECT) ? 1 : 0);
         printf("  in:  %s (Phi_gaussian %s)\n  out: %s (kernels written as %s)\n", png_dir,
                hdr[2] == 4 ? "float32" : "float64", out_dir, out_bytes == 4 ? "float32" : "float64");
         if (debug_term) {
@@ -199,10 +203,17 @@ int main(int argc, char **argv)
         } else {
             for (int s = 0; s < num_active; s++) {
                 KernelTerm terms[KERNEL_MAX_TERMS];
-                int num_terms = kernel_terms_for(active[s], terms);
+                int num_terms = kernel_terms_for(active[s], term_flags, terms);
                 printf("  %s:\n", fnl_type_name(active[s]));
                 for (int t = 0; t < num_terms; t++) {
-                    printf("    term %d: %s  coef=% .17g\n", t, kernel_shape(terms[t].shape)->name, terms[t].coef);
+                    const KernelShape *sh = kernel_shape(terms[t].shape);
+                    printf("    term %d: %s  coef=% .17g", t, sh->name, terms[t].coef);
+                    if (kernel_shape_has_filter_factor(sh) || sh->qmode != Q_PRODUCT) {
+                        // spin2_PNG: direction factors (T_ab index, 0 = none), constants, q
+                        printf("  [angG=%d angH=%d cG=%.17g cH=%.17g q=%s]", (int)sh->angG, (int)sh->angH,
+                               sh->cG, sh->cH, sh->qmode == Q_SUMSQ ? "g^2+h^2" : "g*h");
+                    }
+                    printf("\n");
                 }
             }
         }
@@ -266,7 +277,7 @@ int main(int argc, char **argv)
             num_terms = 1;
             label = kernel_shape((KernelShapeId)only_id)->name;
         } else {
-            num_terms = kernel_terms_for(active[s], terms);
+            num_terms = kernel_terms_for(active[s], term_flags, terms);
             label = fnl_type_name(active[s]);
         }
 

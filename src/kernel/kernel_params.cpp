@@ -14,14 +14,15 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// Everything is DONT_CARE: a missing key is reported through found[] so Kernel_MPI can
+// Everything is DONT_CARE: a missing key is reported through the found_* flags so Kernel_MPI can
 // MPI_Abort with its own message, instead of ParseHeader calling exit() on rank 0 only.
 // NaN marks "not set".
 class KernelParameters : public ParseHeader {
 public:
     double box_size = std::nan("");
     double num_z_ranks = std::nan("");
-    double fnl[4] = {std::nan(""), std::nan(""), std::nan(""), std::nan("")};
+    double fnl[FNL_COUNT];          // ZD_f_NL_<fnl_type_name(i)>
+    std::string fnl_key[FNL_COUNT]; // the key names (kept alive for the parser)
     double pad_M = std::nan("");
     std::string png_dir = "png_slices";
     int file_float64 = 0;
@@ -31,10 +32,13 @@ public:
     KernelParameters() {
         installscalar("BoxSize", box_size, DONT_CARE);
         installscalar("NumZRanks", num_z_ranks, DONT_CARE);
-        installscalar("ZD_f_NL_local", fnl[0], DONT_CARE);
-        installscalar("ZD_f_NL_equil", fnl[1], DONT_CARE);
-        installscalar("ZD_f_NL_orthoCMB", fnl[2], DONT_CARE);
-        installscalar("ZD_f_NL_orthoLSS", fnl[3], DONT_CARE);
+        // One ZD_f_NL_<shape> key per f_NL type, named by fnl_type_name (kernel_terms.c), so the
+        // keys, the output file names and the shape list cannot drift apart.
+        for (int i = 0; i < FNL_COUNT; i++) {
+            fnl[i] = std::nan("");
+            fnl_key[i] = std::string("ZD_f_NL_") + fnl_type_name((FnlType)i);
+            installscalar(fnl_key[i], fnl[i], DONT_CARE);
+        }
         installscalar("KernelPadM", pad_M, DONT_CARE);
         installscalar("ZD_PNG_DIR", png_dir, DONT_CARE);
         installscalar("ZD_PNG_FileFloat64", file_float64, DONT_CARE);
@@ -67,13 +71,13 @@ extern "C" int kernel_params_load(const char *path, KernelParams *kp)
         p.ReadHeader(hs);
         hs.Close();
 
-        set(p.box_size, &kp->box_size, &kp->found[0]);
-        set(p.num_z_ranks, &kp->num_z_ranks, &kp->found[1]);
+        set(p.box_size, &kp->box_size, &kp->found_box_size);
+        set(p.num_z_ranks, &kp->num_z_ranks, &kp->found_num_z_ranks);
         set(p.n_s, &kp->n_s, &kp->found_n_s);
         kp->powerspec_k = p.powerspec_k ? 1 : 0;
-        for (int i = 0; i < 4; i++) set(p.fnl[i], &kp->fnl[i], &kp->found[2 + i]);
-        set(p.pad_M, &kp->pad_M, &kp->found[6]);
-        if (!kp->found[6]) kp->pad_M = -1.0;
+        for (int i = 0; i < FNL_COUNT; i++) set(p.fnl[i], &kp->fnl[i], &kp->found_fnl[i]);
+        set(p.pad_M, &kp->pad_M, &kp->found_pad_M);
+        if (!kp->found_pad_M) kp->pad_M = -1.0;
         kp->file_float64 = p.file_float64 ? 1 : 0;
 
         const std::string dir = p.png_dir.empty() ? std::string("png_slices") : p.png_dir;
