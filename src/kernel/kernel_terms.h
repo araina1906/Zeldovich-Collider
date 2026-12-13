@@ -65,6 +65,10 @@ typedef enum {
 
 // How the real-space fields g = Re z and h = Im z of z = IFFT[(G + iH) phi] are combined
 typedef enum {
+    // Multiplying two fields point by point puts into each mode k a sum over all pairs with k1 + k2 = k, 
+    // which is a triangle. So a quadratic term Σ W(k1, k2, k)·φ(k1)φ(k2) produces a bispectrum of 2·W·P(k1)P(k2) 
+    // plus permutations. Choosing W chooses the shape.
+
     Q_PRODUCT = 0,   // q = g * h          (= Im(z^2) / 2)
     Q_SUMSQ          // q = g^2 + h^2      (= |z|^2): two squares in one pass
 } KernelQMode;
