@@ -1,0 +1,27 @@
+#!/bin/bash
+#PBS -N spin2_rockstar
+#PBS -A Abacus
+#PBS -q debug-scaling
+#PBS -l select=3
+#PBS -l place=scatter
+#PBS -l walltime=01:00:00
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# Rockstar on the z = 2 particles of the three spin2_PNG test runs, one run per node (rockstar_one.sh).
+# Needs the binary from build_rockstar.sh. Output: /flare/Abacus/helenshao/ICs/spin2_quijote_test/rockstar/<tag>/out/
+# Rerunning skips the HDF5 conversion of a run whose snap/DONE exists.
+set -eo pipefail
+HERE=/home/helenshao/InitialConditions/Zeldovich-PNG-charlie-aniso2/tests/spin2_png/abacus_run
+mapfile -t nodes < <(sort -u "$PBS_NODEFILE")
+tags=(fnl0 p300 m300)
+echo "=== $(date) job ${PBS_JOBID%%.*} on ${nodes[*]}"
+pids=()
+for i in 0 1 2; do
+  mpiexec -n 1 --ppn 1 --hosts "${nodes[$i]}" --cpu-bind none \
+      env NUMBA_NUM_THREADS=64 bash "$HERE/rockstar_one.sh" "${tags[$i]}" > "$HERE/../logs/rockstar_${tags[$i]}.log" 2>&1 &
+  pids+=($!)
+done
+fail=0
+for i in 0 1 2; do wait "${pids[$i]}" || { echo "FAILED: ${tags[$i]}"; fail=1; }; tail -3 "$HERE/../logs/rockstar_${tags[$i]}.log"; done
+echo "=== $(date) done"
+exit $fail

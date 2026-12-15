@@ -1,0 +1,44 @@
+#!/bin/bash
+#PBS -N spin2_measure
+#PBS -A Abacus
+#PBS -q debug
+#PBS -l select=1
+#PBS -l walltime=01:00:00
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# z = 2 measurements for the spin2_PNG test box:
+#   STAGE=matter (default)  matter_response.py: matter multipoles and response; saves the density grids
+#   STAGE=halos             halo_response.py: full / upper / lower halo samples (needs the Rockstar catalogues
+#                           from run_rockstar.pbs and the grids from the matter stage)
+#   STAGE=all               both
+# Output: /flare/Abacus/helenshao/ICs/spin2_quijote_test/analysis/
+set -eo pipefail
+HERE=/home/helenshao/InitialConditions/Zeldovich-PNG-charlie-aniso2/tests/spin2_png/abacus_run
+PY=${PY:-$HOME/.venvs/corrfunc/bin/python}
+RUNROOT=${RUNROOT:-/flare/Abacus/helenshao}
+BASE=/flare/Abacus/helenshao/ICs/spin2_quijote_test
+OUT=${OUT:-$BASE/analysis}
+STAGE=${STAGE:-matter}
+export NUMBA_NUM_THREADS=${NUMBA_NUM_THREADS:-96} PYTHONPATH=$HERE
+mkdir -p "$OUT"
+cd "$HERE"
+run() { echo "$RUNROOT/AbacusAurora_spin2test_quijote_ph5001_$1"; }
+echo "=== $(date) job ${PBS_JOBID%%.*} stage $STAGE"
+if [[ $STAGE == matter || $STAGE == all ]]; then
+  # the three density passes in parallel (each reads its files with NPROC processes), then the response
+  export NPROC=${NPROC:-8} NUMBA_NUM_THREADS=32
+  "$PY" matter_response.py density "$OUT" f0    "$(run fnl0)" > "$OUT/density_f0.log" 2>&1 &
+  "$PY" matter_response.py density "$OUT" plus  "$(run p300)" > "$OUT/density_plus.log" 2>&1 &
+  "$PY" matter_response.py density "$OUT" minus "$(run m300)" > "$OUT/density_minus.log" 2>&1 &
+  wait
+  tail -n 2 "$OUT"/density_*.log
+  for t in f0 plus minus; do [[ -f $OUT/delta_${t}_zs.npy ]] || { echo "density pass failed: $t"; exit 1; }; done
+  export NUMBA_NUM_THREADS=96
+  "$PY" matter_response.py response "$OUT"
+fi
+if [[ $STAGE == halos || $STAGE == all ]]; then
+  for split in ax axnorm; do
+    SPLIT=$split "$PY" halo_response.py "$OUT" $BASE/rockstar/fnl0/out $BASE/rockstar/p300/out $BASE/rockstar/m300/out
+  done
+fi
+echo "=== $(date) done"

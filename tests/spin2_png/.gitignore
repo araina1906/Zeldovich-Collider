@@ -1,3 +1,5 @@
 logs/
 logs_job_*.out
 __pycache__/
+abacus_run/spin2test/quijote_fiducial/CLASS_power
+abacus_run/spin2test/quijote_fiducial/CLASS_transfer

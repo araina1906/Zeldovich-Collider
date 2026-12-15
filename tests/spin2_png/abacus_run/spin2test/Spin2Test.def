@@ -8,6 +8,8 @@
 # Needs abacus 25e7b5d9b4044456c549a4f695dfe2839ed93f45 or later (ZD_WhiteNoise keys). Do not add a
 # ZD_f_NL_spin2_PNG key here: that build's zeldovich_mpi does not know it and stops on unknown ZD_* keys.
 # Include order in each par2: site file, cosm.def, base.def, then this file; then set ZD_WhiteNoise.
+# The par2s, this file and the cosmology directory sit together in <prod checkout>/untracked/spin2test/, which
+# hashrun.sh allows in a clean tree, so nothing has to be committed to the production repository.
 
 BoxSize = 1000.
 NP = 1280**3

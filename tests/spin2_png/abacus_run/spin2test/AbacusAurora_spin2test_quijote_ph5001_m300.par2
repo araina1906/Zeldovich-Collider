@@ -1,9 +1,9 @@
-# spin2_PNG late-time test, f_NL^{s=2} = -300 (see Spin2Test.def)
+# spin2_PNG late-time test, f_NL^{s=2} = -300 (see Spin2Test.def). Lives in <prod checkout>/untracked/spin2test/.
 SimName = "AbacusAurora_spin2test_quijote_ph5001_m300"
 
-#include "../$ABACUS_SITE$.def"
-#include "../../Cosmologies/quijote_fiducial/cosm.def"
-#include "../base.def"
+#include "../../Simulations/$ABACUS_SITE$.def"
+#include "./quijote_fiducial/cosm.def"
+#include "../../Simulations/base.def"
 #include "./Spin2Test.def"
 
 ZD_WhiteNoise = "/flare/Abacus/helenshao/ICs/spin2_quijote_test/noise/Spin2Q_L1000_N1280_seed5001/phi_spin2_PNG_fNL-300_divided"   # files phi_spin2_PNG_fNL-300_divided_y.<y>

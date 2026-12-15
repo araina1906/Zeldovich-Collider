@@ -3,8 +3,9 @@
   python3 compare_fig5.py BISPEC_PREFIX.txt OUT.png
 
 Top: the L_2-weighted estimator, Eq. 11 as written: our measurement against our template.
-Bottom: the plain binned bispectrum (no L_2 weight) with the paper's two curves, read from the PDF
-(paper_fig5_digitized.txt). In the squeezed bins the paper's theory curve follows this quantity
+Bottom: the plain binned bispectrum (no L_2 weight) with the paper's theory curve, read from the PDF
+(paper_fig5_digitized.txt). The paper's simulation points are in that file too but are not drawn:
+they could not be read reliably from the figure. In the squeezed bins the paper's theory curve follows this quantity
 with half our amplitude, f [L_2 P1 P2 + 2 perms] against our 2 f [...]; printed below.
 """
 import os, sys
@@ -12,9 +13,12 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-sys.path.insert(0, os.path.expanduser("~/InitialConditions/hackAurora"))
-from plot_style import apply_plot_style
-apply_plot_style("fresco")
+try:                                   # local plot style; the default matplotlib style is used without it
+    sys.path.insert(0, os.path.expanduser("~/InitialConditions/hackAurora"))
+    from plot_style import apply_plot_style
+    apply_plot_style("fresco")
+except Exception:
+    pass
 
 d = np.loadtxt(sys.argv[1])
 here = os.path.dirname(os.path.abspath(__file__))
@@ -46,9 +50,8 @@ ax[1].plot(idx, thp, "-", color="C1", label=r"our template, $2f[\ldots]$")
 ax[1].plot(idx, 0.5 * thp, "--", color="C1", label=r"half our template, $f[\ldots]$")
 ax[1].errorbar(idx, op, ep, fmt="o", ms=4, color="C0", label="our ICs, 20 realizations")
 ax[1].plot(pap[:, 0], pap[:, 1], "-", color="k", lw=1.2, label="paper Fig. 5: theory")
-ax[1].errorbar(pap[:, 0], pap[:, 2], pap[:, 3], fmt="s", ms=4, color="C3", label="paper Fig. 5: simulation")
 ax[1].set_ylabel(r"$(k_1k_2k_3)^2 B(k_1,k_2,k_3)$  [$10^{-13}$]")
-ax[1].set_title("plain binned bispectrum (no weight), with the paper's curves")
+ax[1].set_title("plain binned bispectrum (no weight), with the paper's theory curve")
 ax[1].set_xticks(idx)
 ax[1].set_xticklabels(labels, rotation=90, fontsize=9)
 ax[1].set_xlabel("bin triple (k-bin indices, 6 bins from 0.01 to 0.15 h/Mpc)")
