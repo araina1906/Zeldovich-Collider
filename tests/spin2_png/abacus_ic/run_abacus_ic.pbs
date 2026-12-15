@@ -1,0 +1,48 @@
+#!/bin/bash
+#PBS -N spin2_T9
+#PBS -A Abacus
+#PBS -q debug
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:30:00
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# T9: Abacus initial conditions from the spin2_PNG white noise.
+#
+# Runs the IC generator that Abacus embeds (zeldovich_mpi of Abacus 25e7b5d9, standalone build from
+# build_abacus_zmpi.sh) three times on the 256^3 test noise of run_tests.pbs
+#   /flare/Abacus/helenshao/PNG_test_noise/spin2/s2t32_L1000_N256_seed12345/phi_spin2_PNG_fNL{0,300,-300}_divided
+# (float32, layout xfast, L = 1000 Mpc/h, abacus_cosm000, z = 99, 2LPT + PLT as in production) and
+# writes the RVZel_2D particle files to $W/ic_{0,p300,m300}. abacus_ic_check.py then compares the
+# displacement fields with the kernel files.
+#
+#   bash build_abacus_zmpi.sh && qsub -o $PWD/../logs_job_T9.out run_abacus_ic.pbs
+set -eo pipefail
+T=/home/helenshao/InitialConditions/Zeldovich-PNG-charlie-aniso2/tests/spin2_png/abacus_ic
+W=/flare/Abacus/helenshao/PNG_test_noise/spin2/abacus_ic
+B=$W/build_zmpi_25e7b5d9/src
+NOISE=/flare/Abacus/helenshao/PNG_test_noise/spin2/s2t32_L1000_N256_seed12345
+echo "=== $(date) $(hostname) job ${PBS_JOBID%%.*}"
+[[ -x $B/Zeldovich_MPI ]] || { echo "no $B/Zeldovich_MPI: run build_abacus_zmpi.sh first" >&2; exit 2; }
+set +u; cd /home/helenshao/InitialConditions/abacus && . ./env/aurora.sh > /dev/null 2>&1; set -u
+export OMP_NUM_THREADS=48 OMP_PLACES=cores OMP_PROC_BIND=close
+mkdir -p "$W/logs" "$W/run"
+cd "$W/run"                                   # the FFTW wisdom file is read from the cwd
+"$B/wisdom_rank0" 256 2 > "$W/logs/wisdom.log" 2>&1
+for tag in 0:0 p300:300 m300:-300; do
+  name=${tag%%:*}; f=${tag##*:}
+  stem=$NOISE/phi_spin2_PNG_fNL${f}_divided
+  [[ -r ${stem}_y.0 && -r ${stem}_y.128 ]] || { echo "missing noise ${stem}_y.*" >&2; exit 2; }
+  rm -rf "$W/ic_$name"; mkdir -p "$W/ic_$name"
+  python3 "$T/make_par.py" "$W/run/ic_$name.par" "$W/ic_$name" "$stem"
+  mpiexec -n 1 -ppn 1 --cpu-bind depth -d $OMP_NUM_THREADS "$B/Zeldovich_MPI" "$W/run/ic_$name.par" \
+      > "$W/logs/zeldovich_$name.log" 2>&1 || { tail -30 "$W/logs/zeldovich_$name.log"; echo "FAILED: $name"; exit 1; }
+  # the generator must have read this file stem, with the xfast layout
+  grep -q "\[external noise\] reading ${stem}_y" "$W/logs/zeldovich_$name.log" \
+      || { echo "ERROR: $name did not read $stem"; grep -i "noise" "$W/logs/zeldovich_$name.log" | head; exit 3; }
+  nf=$(find "$W/ic_$name" -type f | wc -l); sz=$(find "$W/ic_$name" -type f -printf '%s\n' | awk '{s += $1} END {print s}')
+  echo "ic_$name (f = $f): $nf files, $sz bytes (expect $((32 * 256 ** 3)) = 32 B x 256^3)"
+  grep -hE "external noise|sigma" "$W/logs/zeldovich_$name.log" | sed 's/^/    /'
+  [[ $sz == $((32 * 256 ** 3)) ]] || { echo "ERROR: wrong IC size for $name"; exit 4; }
+done
+echo "=== $(date) T9 IC runs done"

@@ -154,7 +154,7 @@ static inline double kernel_angular(KernelAngular a, int nx, int ny, int nz, int
     if (nn == 0.0) return 0.0;
     // Different direction factors that filter carries
     switch (a) {
-        case ANG_TXX: return x *7 x / nn - 1.0 / 3.0;
+        case ANG_TXX: return x * x / nn - 1.0 / 3.0;
         case ANG_TYY: return y * y / nn - 1.0 / 3.0;
         case ANG_TZZ: return z * z / nn - 1.0 / 3.0;
         case ANG_TXY: return x * y / nn;

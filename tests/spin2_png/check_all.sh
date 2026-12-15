@@ -39,7 +39,12 @@ t1_measure() { local d s rc=0
   # float64 only: in float32 the equil/ortho kernels at |n| = 1 carry a large rounding error (present
   # in the base build too), so two MEASURE plans can differ there by more than any useful tolerance
   for d in "$D128" "$D256"; do
-    for s in local equil orthoCMB orthoLSS; do $PY compare.py "$d/var/base_iso" "$d" "kernel_$s" --tol 1e-9 || rc=1; done
+    # Two FFTW_MEASURE runs may use different FFT plans, so this is rounding noise times each
+    # shape's cancellation at |n| = 1. orthoLSS amplifies rounding by ~5e6 there (the factor
+    # that gives its ~30% float32 error), so in float64 it can differ by several 1e-9; seen:
+    # 7.5e-11 in one pair of runs and 4.6e-9 in another. The strict comparison is the bitwise test above.
+    for s in local equil orthoCMB; do $PY compare.py "$d/var/base_iso" "$d" "kernel_$s" --tol 1e-9 || rc=1; done
+    $PY compare.py "$d/var/base_iso" "$d" kernel_orthoLSS --tol 1e-7 || rc=1
   done
   return $rc; }
 run T1_isotropic_unchanged_bitwise t1
