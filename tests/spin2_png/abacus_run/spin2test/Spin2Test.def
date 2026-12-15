@@ -1,0 +1,39 @@
+# Shared settings for the spin2_PNG late-time test: a box like the simulations of Yap, Coulton & Irsic
+# (arXiv:2609.35713): 1 Gpc/h, 1280^3, Quijote fiducial cosmology, f_NL^{s=2} = 0, +300, -300 with matched
+# phases, output at z = 2. Particle mass 4.2e10 Msun/h (their halo cut, > 100 particles, is 4.2e12 Msun/h).
+# Differences from the paper: z_init = 99 with PLT + 2LPT (theirs: 127, 2LPT), Abacus instead of pkdgrav3,
+# and our own random phases.
+# White noise: png_noise_run.sh with the spin2_PNG kernel (Zeldovich-PNG branch aniso2-png), float32, x fastest;
+# the f = 0 run reads the f = 0 file of the same set, so all three go through the same path.
+# Needs abacus 25e7b5d9b4044456c549a4f695dfe2839ed93f45 or later (ZD_WhiteNoise keys). Do not add a
+# ZD_f_NL_spin2_PNG key here: that build's zeldovich_mpi does not know it and stops on unknown ZD_* keys.
+# Include order in each par2: site file, cosm.def, base.def, then this file; then set ZD_WhiteNoise.
+
+BoxSize = 1000.
+NP = 1280**3
+CPD = 315        # PPC = (1280/315)^3 = 67; derivatives for 315 exist (rockV2 n1200)
+NumZRanks = 2
+LogVerbosity = -1
+
+ZD_Seed = 5001   # seed of the noise files; unused by Abacus itself when ZD_WhiteNoise is set
+ZD_WhiteNoiseLayout = "xfast"
+ZD_CornerModes = 0
+
+# One full-particle output at the paper's redshift (pos, vel, PID of every particle), for Rockstar and for
+# the matter / FGPA power spectra.
+TimeSliceRedshifts_Subsample = [2.0]
+TimeSliceRedshifts_Samplers = [ "all" ]
+MapLogRedshifts = None
+FinalRedshift = 2.0
+
+LCOrigins = None   # No light cones
+LCIsOctant = None
+LCZMax1 = None
+LCZMax2 = None
+LCBoxRepeats = 0
+LCSamplerInner = None
+LCSamplerOuter = None
+LCDoHealpix = None
+LCHealpixZMax = None
+
+SCR_Checkpoint_Seconds = 108000   # never checkpoint

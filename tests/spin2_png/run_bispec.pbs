@@ -1,0 +1,30 @@
+#!/bin/bash
+#PBS -N spin2_bispec
+#PBS -A Abacus
+#PBS -q debug
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:45:00
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# T11 data: NREAL independent Gaussian dumps + spin2_PNG kernels (N = 128, L = 1000 Mpc/h, float64),
+# seeds SEED0 .. SEED0+NREAL-1, for the binned bispectrum quadrupole (bispec_quadrupole.py; the
+# check of arXiv:2609.35713 Supplementary Fig. 5, which averages 20 realizations).
+#   output: /flare/Abacus/helenshao/PNG_test_noise/spin2/bispec/s2bk_L1000_N128_seed<seed>/
+#   then, on a login node:  python3 bispec_quadrupole.py OUT_PREFIX <those directories>
+set -eo pipefail
+HERE=/home/helenshao/InitialConditions/PNG_noise
+NEW=/home/helenshao/InitialConditions/Zeldovich-PNG-charlie-aniso2
+T=$NEW/tests/spin2_png
+ROOT=/flare/Abacus/helenshao/PNG_test_noise/spin2/bispec
+NREAL=${NREAL:-20}; SEED0=${SEED0:-1001}; N=${N:-128}
+mkdir -p "$ROOT" "$T/logs"
+echo "=== $(date) $(hostname) job ${PBS_JOBID%%.*}: $NREAL realizations, N = $N"
+for ((s = SEED0; s < SEED0 + NREAL; s++)); do
+  log=$T/logs/bispec_seed$s.log
+  env NAME=s2bk N=$N PREC=double FILE_FLOAT64=1 REPO=$NEW STEPS="dump kernel" SHAPES=spin2_PNG \
+      BOX=1000 SEED=$s STORAGE=flare ROOT=$ROOT \
+      bash "$HERE/png_noise_run.sh" > "$log" 2>&1 || { tail -30 "$log"; echo "FAILED: seed $s"; exit 1; }
+  echo "seed $s ok"
+done
+echo "=== $(date) done"

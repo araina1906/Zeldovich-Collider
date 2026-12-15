@@ -13,6 +13,7 @@ decomposition (T_ab), the padded grid or any FFT.
     over long modes.
 
   python3 squeezed_check.py DUMP_DIR [KERNEL_DIR]
+  env PLOT=file.png: also plot R(mu) of part (B)
 """
 import os, sys
 import numpy as np
@@ -122,8 +123,33 @@ def main():
         good = chi2 < 30.0                            # 10 bins; chi2 > 30 has p < 1e-3
         ok &= good
         print(f"    {s:10s} chi2 vs expectation = {chi2:.1f} / 10 bins   {'PASS' if good else 'FAIL'}")
+    if os.environ.get("PLOT"):
+        plot(os.environ["PLOT"], cen, R, E, expect, N, len(long_modes))
     print("\nT7 squeezed:", "PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
+
+
+def plot(path, cen, R, E, expect, N, nlong):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    sys.path.insert(0, os.path.expanduser("~/InitialConditions/hackAurora"))
+    from plot_style import apply_plot_style
+    apply_plot_style("fresco")
+    mu = np.linspace(-1, 1, 201)
+    fig, ax = plt.subplots(figsize=(9, 6.5))
+    ax.plot(mu, 0.5 * (3 * mu ** 2 - 1), "-", color="C1", label=r"$\mathcal{L}_2(\mu)$")
+    ax.plot(cen, expect["spin2_PNG"], "_", color="C1", ms=22, mew=2, label=r"$\mathcal{L}_2$ averaged over each bin")
+    ax.errorbar(cen, R["spin2_PNG"], E["spin2_PNG"], fmt="o", color="C0", label="spin2_PNG kernel")
+    ax.axhline(1.0, color="0.5", ls="--", label="local expectation")
+    ax.errorbar(cen, R["local"], E["local"], fmt="s", color="C2", label="local kernel")
+    ax.set_xlabel(r"$\mu=\hat q\cdot\hat k_{\rm short}$")
+    ax.set_ylabel(r"squeezed response $R(\mu)$")
+    ax.set_title(f"T7: response of short modes to a long mode ($N={N}$, {nlong} long modes)")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    print("wrote", path)
 
 
 if __name__ == "__main__":
