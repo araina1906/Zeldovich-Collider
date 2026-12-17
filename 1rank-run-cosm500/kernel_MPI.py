@@ -477,7 +477,7 @@ if(orthoLSS!=0):
     J_A1[:]=1
     K_A1=np.multiply(Q_A1,J_A1)
     #In C, free Q_A1, J_A1
-    kernel_orthoLSS=-(1+(9*p)/27)*K_A1
+    kernel_orthoLSS=-3*(1+(9*p)/27)*K_A1
     #In C, free K_A1
 
 
@@ -494,7 +494,7 @@ if(orthoLSS!=0):
     k_arr[0][0][0]=0 #set k_arr back to zero for DC mode
     K_C1=np.multiply(Q_C1,J_C1)
     #In C, free Q_C1, J_C1
-    kernel_orthoLSS+=-(2+(60*p)/27)*K_C1
+    kernel_orthoLSS+=-3*(2+(60*p)/27)*K_C1
     #In C, free K_C1
 
     ##K_B^I (single placement: k_1/k_3)
@@ -512,7 +512,7 @@ if(orthoLSS!=0):
     k_arr[0][0][0]=0
     K_B1_first=np.multiply(Q_B1_first,J_B1)
     #In C, free Q_B1_first, J_B1
-    kernel_orthoLSS+=(1+(15*p)/27)*(1-t)*K_B1_first
+    kernel_orthoLSS+=2*3*(1+(15*p)/27)*(1-t)*K_B1_first
     #In C, free K_B1_first
 
 
@@ -531,7 +531,7 @@ if(orthoLSS!=0):
     k_arr[0][0][0]=0
     K_B2_first=np.multiply(Q_B2_first,J_B2)
     #In C, free Q_B2_first, J_B2
-    kernel_orthoLSS+=(1+(15*p)/27)*t*K_B2_first
+    kernel_orthoLSS+=2*3*(1+(15*p)/27)*t*K_B2_first
     #In C, free K_B2_first
 
     #Kernel K_D^I
@@ -547,7 +547,7 @@ if(orthoLSS!=0):
     J_D1[:]=np.multiply(k_arr,k_arr)
     K_D1=np.multiply(Q_D1,J_D1)
     #In C, free Q_D1, J_D1
-    kernel_orthoLSS+=(p/27)*K_D1
+    kernel_orthoLSS+=3*(p/27)*K_D1
     #In C, free K_D1
 
     #Kernel K_E^II #sum of two identical kernels, assume the coefficeint is x2
@@ -566,7 +566,7 @@ if(orthoLSS!=0):
     k_arr[0][0][0]=0
     K_E2=np.multiply(Q_E2,J_E2)
     #In C, free Q_E2, J_E2
-    kernel_orthoLSS+= -(20*p)/27*K_E2
+    kernel_orthoLSS+= -2*3*(20*p)/27*K_E2
     #In C, free K_E2
 
     #Kernel K_F^I,sum of two identical kernels, assuming coefficient is 2x
@@ -582,7 +582,7 @@ if(orthoLSS!=0):
     J_F1[:]=k_arr
     K_F1=np.multiply(Q_F1,J_F1)
     #In C, free Q_F1, J_F1
-    kernel_orthoLSS+=(6*p/27)*K_F1
+    kernel_orthoLSS+= -2*3*(6*p/27)*K_F1
     #In C, free K_F1
 
     #Kernel K_G^I,sum of two identical kernels, assuming coefficient is 2x
@@ -597,7 +597,7 @@ if(orthoLSS!=0):
     #J_G1 is 1, so we don't need to write it explicitly 
     K_G1=Q_G1
     #In C, free Q_G1
-    kernel_orthoLSS+=(15*p/27)*K_G1
+    kernel_orthoLSS+=2*3*(15*p/27)*K_G1
     #In C, free K_G1
 
     kernel_output=kernel_orthoLSS
