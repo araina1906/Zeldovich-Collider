@@ -175,6 +175,10 @@ def plot(B, res, path):
                 a.errorbar(B.k, r, e, fmt="o-", ms=3, color=color[sm], label=label[sm])
             a.axhline(0, color="0.6", lw=0.8)
             a.set_xscale("log")
+            a.set_xticks([0.02, 0.05, 0.1, 0.2, 0.5])
+            a.set_xticks([], minor=True)
+            a.set_xticklabels(["0.02", "0.05", "0.1", "0.2", "0.5"])
+            a.set_xlim(0.8 * B.k[0], 1.1 * B.k[-1])
             a.set_title(rf"{name}, $\ell={l}$")
             if row == 1:
                 a.set_xlabel(r"$k$ [$h$/Mpc]")

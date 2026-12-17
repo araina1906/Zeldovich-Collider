@@ -28,14 +28,18 @@ with asdf.open(files[0]) as af:
 L, Om, h = float(hdr["BoxSize"]), float(hdr["Omega_M"]), float(hdr["H0"]) / 100.0
 a = float(hdr["ScaleFactor"])
 NP = int(hdr["NP"])
+PPD = int(round(NP ** (1.0 / 3.0)))
 mass = float(hdr["ParticleMassHMsun"]) / 1e10
 total = 0
 for blk, f in enumerate(files):
     t = read_asdf(f, load=("pos", "vel", "pid"))
-    pos = np.mod(np.asarray(t["pos"], np.float32) + np.float32(0.5 * L), np.float32(L))
-    pos[pos >= L] = 0.0                                   # float32 rounding of values just below 0
-    vel = (np.asarray(t["vel"], np.float32) / np.float32(np.sqrt(a)))
     pid = np.asarray(t["pid"])
+    # The "all" slice also holds MAP tracer entries (a pid component outside 0 .. ppd-1): drop them.
+    dm = (pid < PPD).all(axis=1) if pid.ndim == 2 else np.ones(len(pid), bool)
+    pid = pid[dm]
+    pos = np.mod(np.asarray(t["pos"], np.float32)[dm] + np.float32(0.5 * L), np.float32(L))
+    pos[pos >= L] = 0.0                                   # float32 rounding of values just below 0
+    vel = (np.asarray(t["vel"], np.float32)[dm] / np.float32(np.sqrt(a)))
     if pid.ndim == 2:                                     # Lagrangian (i, j, k) triplet -> one integer
         pid = (pid[:, 0].astype(np.int64) << 32) | (pid[:, 1].astype(np.int64) << 16) | pid[:, 2].astype(np.int64)
     pid = pid.astype(np.int64)

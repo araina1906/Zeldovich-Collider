@@ -40,14 +40,17 @@ TAGS = ("f0", "plus", "minus")
 
 def _one_file(args):
     """Worker: CIC grids (real, redshift space) of one particle file."""
-    f, L, shift, nthreads = args
+    f, L, shift, nthreads, ppd = args
     import numba
     from abacusnbody.data.read_abacus import read_asdf
     import lss_tools as T
     numba.set_num_threads(max(1, min(nthreads, numba.config.NUMBA_NUM_THREADS)))
-    t = read_asdf(f, load=("pos", "vel"))
-    pos = np.asarray(t["pos"])[::STRIDE] + 0.5 * L                # files hold [-L/2, L/2)
-    vx = np.ascontiguousarray(np.asarray(t["vel"])[::STRIDE, 0])
+    t = read_asdf(f, load=("pos", "vel", "pid"))
+    # The "all" slice also holds MAP tracer entries: their Lagrangian index (pid) has a component
+    # outside 0 .. ppd-1. Keep the dark-matter particles only; the count is checked against NP.
+    dm = (np.asarray(t["pid"]) < ppd).all(axis=1)
+    pos = np.asarray(t["pos"])[dm][::STRIDE] + 0.5 * L            # files hold [-L/2, L/2)
+    vx = np.ascontiguousarray(np.asarray(t["vel"])[dm][::STRIDE, 0])
     real = np.zeros((NGRID,) * 3)
     zsp = np.zeros((NGRID,) * 3)
     T.cic_add(real, pos, L)
@@ -64,6 +67,7 @@ def density(out, tag, run):
         hdr = dict(af["header"])
     L, Om = float(hdr["BoxSize"]), float(hdr["Omega_M"])
     shift = T.rsd_shift(Z, Om)
+    ppd = int(round(int(hdr["NP"]) ** (1.0 / 3.0)))
     nproc = max(1, min(NPROC, len(files)))
     nthreads = max(1, (os.cpu_count() or 8) // nproc)
     real = np.zeros((NGRID,) * 3)
@@ -71,7 +75,7 @@ def density(out, tag, run):
     npart, t0 = 0, time.time()
     # spawn, not fork: the parent already holds library threads, and a forked child can deadlock on them
     with ProcessPoolExecutor(nproc, mp_context=multiprocessing.get_context("spawn")) as ex:
-        for i, (n, r, s) in enumerate(ex.map(_one_file, [(f, L, shift, nthreads) for f in files])):
+        for i, (n, r, s) in enumerate(ex.map(_one_file, [(f, L, shift, nthreads, ppd) for f in files])):
             real += r
             zsp += s
             npart += n
@@ -138,6 +142,10 @@ def plot(B, res, path):
             a.errorbar(B.k, r, e, fmt="o-", ms=3, color=c, label=rf"$\ell={l}$")
         a.axhline(0, color="0.6", lw=0.8)
         a.set_xscale("log")
+        a.set_xticks([0.02, 0.05, 0.1, 0.2, 0.5])
+        a.set_xticks([], minor=True)
+        a.set_xticklabels(["0.02", "0.05", "0.1", "0.2", "0.5"])
+        a.set_xlim(0.8 * B.k[0], 1.1 * B.k[-1])
         a.set_xlabel(r"$k$ [$h$/Mpc]")
         a.set_title(f"matter, {title}")
         a.legend()

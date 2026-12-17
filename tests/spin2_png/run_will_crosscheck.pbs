@@ -1,0 +1,42 @@
+#!/bin/bash
+#PBS -N spin2_T10
+#PBS -A Abacus
+#PBS -q debug
+#PBS -l select=1
+#PBS -l walltime=00:20:00
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# T10: run Kernel_MPI (spin2_PNG, double build, float64 files) on the Gaussian potential exported
+# from the authors' 2LPTIC run, then compare phi + 300 K with their non-Gaussian potential.
+set -eo pipefail
+NEW=/home/helenshao/InitialConditions/Zeldovich-PNG-charlie-aniso2
+T=$NEW/tests/spin2_png
+NPZ=${NPZ:-/home/helenshao/InitialConditions/PNG_noise/spin2_share/from_will/export-for-helen-256.npz}
+DIR=/flare/Abacus/helenshao/PNG_test_noise/spin2/will_N256
+OUT=$T/will_crosscheck
+PY=/home/helenshao/.venvs/corrfunc/bin/python
+mkdir -p "$DIR" "$OUT"
+
+$PY "$T/will_crosscheck.py" make "$NPZ" "$DIR"
+
+cat > "$DIR/kernel.par" <<EOF
+BoxSize = 1000.
+NumZRanks = 1
+ZD_f_NL_local = 0
+ZD_f_NL_equil = 0
+ZD_f_NL_orthoCMB = 0
+ZD_f_NL_orthoLSS = 0
+ZD_f_NL_spin2_PNG = 1
+ZD_PNG_FileFloat64 = 1
+ZD_n_s = 0.9624
+KernelPowerSpecK = 0
+EOF
+set +u; cd /home/helenshao/InitialConditions/abacus && . ./env/aurora.sh > /dev/null; set -u
+cd "$DIR"
+OMP_NUM_THREADS=48 OMP_PLACES=cores OMP_PROC_BIND=close \
+  mpiexec -n 2 -ppn 2 --cpu-bind depth -d 48 \
+  "$NEW/build/pngnoise_dump_double/src/Kernel_MPI" "$DIR/kernel.par" --png-dir "$DIR" --out-dir "$DIR" \
+  > "$DIR/kernel.log" 2>&1 || { tail -30 "$DIR/kernel.log"; exit 1; }
+grep -h 'kernel terms' "$DIR/kernel.log" || true
+
+$PY "$T/will_crosscheck.py" compare "$NPZ" "$DIR" "$OUT"

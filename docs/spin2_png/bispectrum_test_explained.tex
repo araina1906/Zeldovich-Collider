@@ -1,0 +1,540 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\fs}{f_{\rm NL}^{s=2}}
+\newcommand{\vk}{\mathbf{k}}
+\newcommand{\vx}{\mathbf{x}}
+\newcommand{\khat}{\hat{k}}
+\newcommand{\Ltwo}{\mathcal{L}_2}
+\newcommand{\PhiG}{\Phi_{\rm G}}
+\newcommand{\PhiNG}{\Phi_{\rm NG}}
+\newcommand{\hMpc}{\,h\,{\rm Mpc}^{-1}}
+
+\lstset{language=Python, basicstyle=\ttfamily\footnotesize, keywordstyle=\color{blue!60!black},
+  commentstyle=\color{green!40!black}, stringstyle=\color{red!50!black}, columns=fullflexible,
+  keepspaces=true, frame=single, rulecolor=\color{black!25}, backgroundcolor=\color{black!3},
+  xleftmargin=4pt, xrightmargin=4pt, breaklines=true, aboveskip=8pt, belowskip=8pt, showstringspaces=false}
+
+\newenvironment{keybox}{\par\medskip\noindent\begin{minipage}{\linewidth}\hrule\smallskip\noindent\ignorespaces}
+  {\smallskip\hrule\end{minipage}\medskip\par}
+
+\title{The bispectrum test of the spin-2 PNG initial conditions, explained\\[4pt]
+\large what \code{bispec\_quadrupole.py} computes, why, and how to read the result}
+\author{Helen Shao}
+\date{16 December 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\section{The test in one paragraph}
+
+Our pipeline writes a non-Gaussian primordial potential $\PhiNG = \PhiG + f\,K$, where $K$ is built from
+the Gaussian potential $\PhiG$ following Supplementary Eq.~10 of Yap, Coulton \& Ir\v{s}i\v{c}
+(arXiv:2609.35713), and $f \equiv \fs$. A field of that form must have a specific three-point function
+(bispectrum). The test measures the bispectrum of the fields we actually wrote to disk and compares it
+with that prediction, triangle shape by triangle shape. It uses the same k-bins and the same estimator
+(their Supplementary Eq.~11) that the paper uses for its own check of its initial conditions
+(their Supplementary Fig.~5), so that the two can be laid side by side.
+
+\begin{keybox}
+\textbf{Result.} From 20 realizations, measured $/$ predicted $= 0.9989 \pm 0.0037$ over 49 triangle
+shapes. The fields carry the bispectrum we intended. Whether our $f = 300$ means the same as the paper's
+$f = 300$ is a separate question that this test could not settle (Section~\ref{sec:paper}).
+\end{keybox}
+
+\noindent What was \emph{not} run: no N-body simulation. The ``20 realizations'' are 20 initial potential
+fields on $128^3$ grids in a $1\,h^{-1}$Gpc box, each from a different random seed. Making all 20 took
+about three minutes on one node.
+
+\section{Background: what a bispectrum is and why we expect one}
+
+\subsection{Two-point and three-point statistics}
+
+Write the potential in Fourier modes, $\Phi(\vk)$. A Gaussian random field is fully described by its
+power spectrum,
+\[
+\langle \Phi(\vk_1)\Phi(\vk_2)\rangle = \delta_{\vk_1+\vk_2,0}\;P(k_1),
+\]
+which says how large the modes are. Different modes have independent random phases. The simplest
+statistic that is sensitive to \emph{correlations between the phases} of different modes is the product
+of three modes whose wavevectors close into a triangle, $\vk_1+\vk_2+\vk_3=0$:
+\[
+\langle \Phi(\vk_1)\Phi(\vk_2)\Phi(\vk_3)\rangle = \delta_{\vk_1+\vk_2+\vk_3,0}\;B(\vk_1,\vk_2,\vk_3).
+\]
+$B$ is the bispectrum. For a Gaussian field it is exactly zero on average: three independent phases
+average out. So a non-zero $B$ is a direct measurement of non-Gaussianity, and its dependence on the
+triangle's shape tells you \emph{which kind}.
+
+\subsection{What $K$ is, in Fourier space}
+
+Supp.~Eq.~10 builds $K$ in real space from the tidal tensor of $\PhiG$. In Fourier space it is a sum
+over all pairs of modes that add up to $\vk$:
+\begin{equation}
+K(\vk) = \sum_{\vk_1+\vk_2=\vk} \Ltwo(\khat_1\!\cdot\!\khat_2)\;\PhiG(\vk_1)\,\PhiG(\vk_2),
+\qquad \Ltwo(\mu) = \tfrac12(3\mu^2-1).
+\label{eq:K}
+\end{equation}
+Local PNG is the same expression with the weight $\Ltwo$ replaced by 1 (that is just $\Phi^2$ written in
+Fourier space). The only new ingredient of the spin-2 shape is the factor $\Ltwo$ of the angle between
+the two modes being multiplied: pairs that are parallel or antiparallel ($\mu=\pm1$) get weight $+1$,
+perpendicular pairs ($\mu=0$) get weight $-\tfrac12$.
+
+\subsection{The predicted bispectrum (the ``template'')}
+\label{sec:template}
+
+Insert $\PhiNG=\PhiG+fK$ into $\langle\PhiNG\PhiNG\PhiNG\rangle$ and keep the terms linear in $f$:
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+\item With all three legs Gaussian the average is zero.
+\item Replace one leg, say the third, by $fK$. Using Eq.~\eqref{eq:K}, that leg is a product of two
+Gaussian modes, so the average is a four-point function of Gaussian modes, which splits into products
+of power spectra. The two modes inside $K$ can pair with the two other legs in two ways. Each pairing
+gives $\Ltwo(\khat_1\!\cdot\!\khat_2)P(k_1)P(k_2)$. This leg therefore contributes
+$2f\,\Ltwo(\khat_1\!\cdot\!\khat_2)P(k_1)P(k_2)$.
+\item Any of the three legs can be the one that carries $K$.
+\end{enumerate}
+The result is
+\begin{equation}
+\boxed{\,B(\vk_1,\vk_2,\vk_3) = 2f\,\big[\Ltwo(\mu_{12})P_1P_2 + \Ltwo(\mu_{13})P_1P_3 +
+\Ltwo(\mu_{23})P_2P_3\big]\,}
+\qquad \mu_{ij}=\khat_i\!\cdot\!\khat_j,\; P_i = P(k_i).
+\label{eq:template}
+\end{equation}
+For local PNG the same three steps give the familiar $2f_{\rm NL}[P_1P_2+P_1P_3+P_2P_3]$. This is the
+``template'' in the figure: the bispectrum our fields \emph{should} have. Here $P$ is the power spectrum
+of the primordial potential, $P_\Phi = \tfrac{9}{25}P_{\mathcal R} \propto k^{-3}$ (nearly), so it is
+much larger for long modes than for short ones. That fact controls most of what the plot looks like.
+
+\section{The estimator: how the bispectrum is measured}
+
+\subsection{Triangles and bins}
+
+We cannot plot $B$ for every individual triangle (there are hundreds of millions), so triangles are
+grouped by the lengths of their three sides. Following the paper, the range
+$0.01 \le k < 0.15\hMpc$ is cut into 6 equal bins:
+
+\begin{center}\small
+\begin{tabular}{@{}l@{\ \ }cccccc@{}}
+\toprule
+bin index & 0 & 1 & 2 & 3 & 4 & 5\\
+\midrule
+$k$ range [$h\,{\rm Mpc}^{-1}$] & 0.010--0.033 & 0.033--0.057 & 0.057--0.080 & 0.080--0.103 & 0.103--0.127 & 0.127--0.150\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A \emph{bin triple} such as ``035'' is the set of all closed triangles with one side in bin 0, one in
+bin 3 and one in bin 5. Of the 56 unordered triples, 49 contain at least one closed triangle (for
+example ``005'' contains none: two short sides cannot reach across a long one). These 49 are the points
+on the horizontal axis of the figure; the paper's Fig.~5 also has 49.
+
+Useful vocabulary: a triple with one small index and two large ones (``035'') is a \emph{squeezed}
+triangle, one long-wavelength mode and two short ones. A triple with three equal indices (``555'') is
+close to \emph{equilateral}.
+
+\subsection{The two quantities measured}
+
+For each bin triple $(i,j,l)$ the script computes two averages over all its triangles.
+
+\paragraph{(a) The $\Ltwo$-weighted bispectrum, Supp.~Eq.~11 of the paper.}
+\begin{equation}
+B_{L=2}(i,j,l) = \frac{1}{N_{\rm tri}}\sum_{\text{triangles}}
+\big[\Ltwo(\mu_{12})+\Ltwo(\mu_{13})+\Ltwo(\mu_{23})\big]\;\Phi(\vk_1)\Phi(\vk_2)\Phi(\vk_3).
+\label{eq:eq11}
+\end{equation}
+The bracket is a ``matched filter'': it weights each triangle by the same angular pattern the spin-2
+signal has, so triangles where the signal is positive are counted positively and triangles where it is
+negative are flipped. The signal then adds up coherently instead of partly cancelling inside a bin.
+
+\paragraph{(b) The plain bispectrum.} The same average without the bracket,
+\begin{equation}
+B(i,j,l) = \frac{1}{N_{\rm tri}}\sum_{\text{triangles}} \Phi(\vk_1)\Phi(\vk_2)\Phi(\vk_3).
+\label{eq:plain}
+\end{equation}
+This is the ordinary binned bispectrum. It is included because the theory curve in the paper's Fig.~5,
+once read off the figure, resembles this quantity more than (a) (Section~\ref{sec:paper}).
+
+\paragraph{What is plotted.} Both are multiplied by $(k_1k_2k_3)^2$, as in the paper. Since
+$P_\Phi\sim k^{-3}$, a product $P_1P_2$ scales like $k^{-6}$; the factor $(k_1k_2k_3)^2$ removes most of
+that steep dependence and makes the quantity dimensionless, of order $10^{-13}$ for $f=300$.
+
+\section{How the sum over triangles is done}
+
+Looping over all triangles directly is far too slow (the largest bin triple has 43 million). The script
+uses a standard trick that turns the sum into a handful of FFTs.
+
+\subsection{Closed triangles from a product in real space}
+
+Take any three functions of wavevector, $A_1,A_2,A_3$, each non-zero only inside one k-bin, and
+transform each to real space, $a_n(\vx)=\sum_{\vk}A_n(\vk)e^{i\vk\cdot\vx}$. Multiply the three real-space
+fields and sum over all grid points:
+\begin{equation}
+\frac{1}{M^3}\sum_{\vx} a_1(\vx)\,a_2(\vx)\,a_3(\vx)
+=\sum_{\vk_1,\vk_2,\vk_3} A_1(\vk_1)A_2(\vk_2)A_3(\vk_3)\;
+\underbrace{\frac{1}{M^3}\sum_{\vx}e^{i(\vk_1+\vk_2+\vk_3)\cdot\vx}}_{=\,1\text{ if }\vk_1+\vk_2+\vk_3=0,\ \text{else }0}.
+\label{eq:fft}
+\end{equation}
+The sum over $\vx$ \emph{is} the triangle condition. So ``sum over all closed triangles with sides in
+bins $i,j,l$'' costs three inverse FFTs and one multiplication.
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item With $A_n=\Phi$ restricted to a bin, Eq.~\eqref{eq:fft} gives the numerator of the plain
+bispectrum, Eq.~\eqref{eq:plain}.
+\item With $A_n=1$ inside the bin, it gives the number of triangles $N_{\rm tri}$.
+\end{itemize}
+
+\subsection{Why a small grid is enough}
+
+Only modes with $k<0.15\hMpc$ enter. In a $1\,h^{-1}$Gpc box the fundamental frequency is
+$k_f=2\pi/L=0.00628\hMpc$, so these are the modes with integer frequency $|n_i|\le 23$. The script copies
+them from the $128^3$ field onto a $72^3$ grid. The size 72 is the smallest even number above
+$3\times23$: the product of three fields contains frequencies up to $3\times 23=69$, and the grid must
+be larger than that so that no product wraps around and is mistaken for a closed triangle.
+
+\subsection{Getting the $\Ltwo$ weight inside the FFT}
+
+The weight $\Ltwo(\khat_1\!\cdot\!\khat_2)$ depends on two wavevectors at once, so it cannot be attached
+to either field separately. The way around this is the addition theorem for $\ell=2$: there are five
+functions of direction, $y_m(\khat)$, such that
+\begin{equation}
+\Ltwo(\khat_1\!\cdot\!\khat_2)=\sum_{m=1}^{5}y_m(\khat_1)\,y_m(\khat_2),
+\qquad
+y_m(\khat)=\Big\{\tfrac12(3z^2-1),\ \sqrt3\,xz,\ \sqrt3\,yz,\ \tfrac{\sqrt3}{2}(x^2-y^2),\ \sqrt3\,xy\Big\},
+\label{eq:add}
+\end{equation}
+with $(x,y,z)$ the components of $\khat$. Each term of the sum is a product of something that depends
+only on $\vk_1$ and something that depends only on $\vk_2$. So the weighted sum is five applications
+of Eq.~\eqref{eq:fft}, with $A_1=y_m\Phi$, $A_2=y_m\Phi$, $A_3=\Phi$.
+
+This is also what makes the test independent of the code being tested. The kernel code builds $K$ from
+the six tidal components $\khat_a\khat_b-\tfrac13\delta_{ab}$; the estimator uses the five $\ell=2$
+harmonics instead. A mistake in the bookkeeping of one would not be reproduced by the other.
+
+\section{The code, piece by piece}
+
+All of this is in \code{bispec\_quadrupole.py}. The class \code{Grid} holds the small grid and does the
+work; \code{main()} loops over the realizations.
+
+\subsection{Setting up: grid, harmonics, bins, triangle counts}
+
+\begin{lstlisting}
+self.kf = 2 * np.pi / BOX                       # fundamental frequency
+self.nmax = int(np.floor(KMAX / self.kf))       # 23
+self.M = 2 * ((3 * self.nmax + 2) // 2 + 1)     # 72: even, > 3 n_max
+...
+x, y, z = a / nn, b / nn, c / nn                # unit vector k^ at every grid point
+s3 = np.sqrt(3.0)
+# real l = 2 harmonics with sum_m y_m(a) y_m(b) = L_2(a.b)
+self.y = [0.5 * (3*z*z - 1), s3*x*z, s3*y*z, 0.5*s3*(x*x - y*y), s3*x*y]
+self.edges = np.linspace(KMIN, KMAX, NBIN + 1)
+self.W = [(self.k >= self.edges[b]) & (self.k < self.edges[b + 1]) for b in range(NBIN)]
+\end{lstlisting}
+\code{self.y} is Eq.~\eqref{eq:add}; \code{self.W[b]} is a mask that is 1 on the modes of bin $b$.
+The triangle counts follow from Eq.~\eqref{eq:fft} with the masks themselves as the three functions:
+\begin{lstlisting}
+I = [self.real(w.astype(float)) for w in self.W]          # each bin's mask, in real space
+for t in sorted(combinations_with_replacement(range(NBIN), 3), key=lambda t: t[::-1]):
+    nt = np.sum(I[t[0]] * I[t[1]] * I[t[2]]) / self.M ** 3  # number of closed triangles
+    if nt > 0.5:                                            # keep the 49 non-empty triples
+        self.triples.append(t)
+\end{lstlisting}
+The \code{sorted(..., key=lambda t: t[::-1])} orders the triples by largest side first, then middle,
+then smallest. That is the order along the horizontal axis of the figure, chosen because it reproduces
+the pattern of the paper's Fig.~5.
+
+\subsection{Measuring one field}
+
+\begin{lstlisting}
+def measure(self, phik):
+    # legs: bin-restricted field, with and without each harmonic y_m, taken to real space
+    b = [self.real(w * self.kpow * phik) for w in self.W]
+    a = [[self.real(w * self.kpow * ym * phik) for ym in self.y] for w in self.W]
+    for t in self.triples:
+        s = 0.0
+        for (p, q) in PAIRS:                 # the three pairs of sides: (0,1), (0,2), (1,2)
+            r = 3 - p - q                    # the remaining side
+            s += sum(np.sum(a[t[p]][m] * a[t[q]][m] * b[t[r]]) for m in range(5))
+        s0 = np.sum(b[t[0]] * b[t[1]] * b[t[2]])
+        c = BOX ** 6 / self.M ** 3 / self.ntri[t]
+        out.append([c * s, c * s0])          # [L_2-weighted (Eq. 11), plain]
+\end{lstlisting}
+Line by line:
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item \code{b[i]} is $\Phi$ restricted to bin $i$, in real space. \code{a[i][m]} is the same with the
+harmonic $y_m$ attached. \code{self.kpow} is $k^2$: multiplying every leg by its own $k^2$ applies the
+factor $(k_1k_2k_3)^2$ triangle by triangle.
+\item \code{s} is the numerator of Eq.~\eqref{eq:eq11}. For each of the three pairs of sides, the two
+sides of the pair carry $y_m$ and the third does not; summing over $m$ gives $\Ltwo$ of the angle
+between that pair, by Eq.~\eqref{eq:add}.
+\item \code{s0} is the numerator of Eq.~\eqref{eq:plain}.
+\item \code{c} divides by the number of triangles and converts units. The files store Fourier
+coefficients normalised so that $\langle|\phi_\vk|^2\rangle=P/L^3$, hence $B=L^6\langle\phi\phi\phi\rangle$.
+\end{itemize}
+
+\subsection{Removing the Gaussian noise with $\pm f$}
+\label{sec:pm}
+
+A single Gaussian realization does not have zero bispectrum; it has a random one that only averages to
+zero over many realizations. In the squeezed bins this noise is several times larger than the signal.
+The script removes it exactly, using a property of the construction:
+\begin{lstlisting}
+phi, N = load_full(d, "Phi_gaussian")           # Gaussian potential from the pipeline
+K, _   = load_full(d, "kernel_spin2_PNG")       # K from the kernel code
+phi, K = g.sub(phi, N), g.sub(K, N)             # keep modes with k < KMAX
+odd.append(0.5 * (g.measure(phi + F * K) - g.measure(phi - F * K)))
+gauss.append(g.measure(phi))
+\end{lstlisting}
+Expand the product of three fields $(\PhiG\pm fK)$:
+\[
+\underbrace{\PhiG\PhiG\PhiG}_{\text{noise, same for }\pm}\ \pm\ \underbrace{3f\,K\PhiG\PhiG}_{\text{signal}}
+\ +\ \underbrace{3f^2K K\PhiG}_{\text{same for }\pm}\ \pm\ f^3KKK .
+\]
+Half the difference between $+f$ and $-f$ keeps only the terms odd in $f$: the signal, plus a tiny
+$f^3$ term. The Gaussian noise term is the same number in both and cancels identically, not just on
+average. The numbers show how much this matters. In bin triple ``002'':
+
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+quantity (units of $10^{-13}$, mean of 20 realizations) & value\\
+\midrule
+bispectrum of the Gaussian field alone (pure noise) & $26 \pm 34$\\
+half-difference $(B_+-B_-)/2$ & $11.40 \pm 0.57$\\
+template & $11.21$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Without the differencing, 20 realizations would not detect the signal in this bin at all; with it, the
+error is 60 times smaller. What remains in the error bar is real: the signal itself, $fK\PhiG\PhiG$,
+varies from one realization to the next. The error bars in the figure are the scatter of the
+half-difference across the 20 realizations, divided by $\sqrt{20}$.
+
+\subsection{The prediction, through the same estimator}
+
+The template, Eq.~\eqref{eq:template}, is a function of an individual triangle. What we measure is an
+average over a bin, with weights. The two can only be compared if the template is averaged in exactly
+the same way, over exactly the same discrete triangles. \code{Grid.theory()} does that with the same
+FFT trick, replacing ``product of three fields'' by the template:
+\begin{lstlisting}
+for tp in PAIRS:                       # pair of sides carrying the template's L_2 P P
+    ...
+    for wp in PAIRS:                   # pair of sides carrying the estimator's L_2 weight
+        for m in range(5):
+            for mp in range(5):        # two L_2 factors -> two sums over harmonics
+                prod = 1.0
+                for e in range(3):     # the three legs
+                    ms = ([m] if e in wp else []) + ([mp] if e in tp else [])
+                    prod = prod * leg(t[e], ms, e in tp)   # one leg
+                s += np.sum(prod)
+c = AMP * F / self.M ** 3 / self.ntri[t]                   # AMP = 2, F = 300
+\end{lstlisting}
+Each leg is the bin mask times $k^2$, times $P(k)$ if that side is one of the two whose power spectra
+appear in the template term, times whichever harmonics it carries. Nothing here uses the fields; it
+is pure theory, evaluated on the grid. This avoids any approximation such as ``evaluate the template at
+the bin centres'', which is poor for wide bins and impossible for some squeezed triples (the centres of
+bins 0, 3 and 5 do not even form a triangle).
+
+\subsection{The amplitude and the pass criterion}
+
+Finally the script fits a single number $A$ such that measured $=A\times$ template in all 49 bins,
+weighting each bin by its error:
+\begin{lstlisting}
+w = 1.0 / oe[q] ** 2
+A = np.sum(w * om[q] * th[q]) / np.sum(w * th[q] ** 2)
+sA = 1.0 / np.sqrt(np.sum(w * th[q] ** 2))
+chi2 = np.sum(w * (om[q] - th[q]) ** 2)
+\end{lstlisting}
+$A=1$ means the fields have exactly the intended bispectrum; $\chi^2$ near the number of bins means the
+agreement holds bin by bin, not just on average.
+
+\section{Results}
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+estimator & measured $/$ template, $A$ & $\chi^2$ for $A=1$ (49 bins)\\
+\midrule
+$\Ltwo$-weighted, Eq.~\eqref{eq:eq11} & $0.9989\pm0.0037$ & 38.6\\
+plain, Eq.~\eqref{eq:plain} & $1.0019\pm0.0034$ & 44.9\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Both amplitudes are consistent with 1 at the 0.4 per cent level, and both $\chi^2$ values are close to
+49. The fields written by the pipeline have the bispectrum of Eq.~\eqref{eq:template}, in amplitude and
+in shape.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/T11_bispectrum_fig5.png}
+\caption{Top: the $\Ltwo$-weighted estimator (Supp.~Eq.~11). Bottom: the plain binned bispectrum. Blue
+points: our fields, $(B_+-B_-)/2$, mean of 20 realizations with the error of the mean. Solid orange:
+the template of Eq.~\eqref{eq:template}, $2f[\ldots]$, through the same estimator. Dashed orange (bottom
+only): half the template, $f[\ldots]$. Black (bottom only): the theory curve of the paper's Supp.~Fig.~5,
+read from the PDF. Horizontal axis: the 49 bin triples, labelled by their three bin indices.}
+\label{fig:t11}
+\end{figure}
+
+\section{Reading the figure}
+
+\subsection{The axes}
+
+\textbf{Horizontal:} one tick per bin triple, labelled by its three bin indices, in the order described
+above (largest side first). Reading left to right, the largest side grows: the first four ticks have
+largest bin 1 or below, the last seventeen end in 5. Within each such group the triangles go from most
+squeezed (smallest first index) to most equilateral.
+
+\textbf{Vertical:} $(k_1k_2k_3)^2$ times the binned bispectrum, in units of $10^{-13}$. It is the
+strength of the three-mode correlation for that triangle shape.
+
+\subsection{Top panel: the $\Ltwo$-weighted estimator}
+
+\begin{itemize}[leftmargin=*,itemsep=4pt]
+\item \textbf{Points on the line everywhere.} This is the result of the test. The largest deviation in
+units of its error is ordinary scatter ($\chi^2=38.6$ for 49 points).
+\item \textbf{Tall peaks at the squeezed triples} (002, 013, 114, 024, 125, 035, and to a lesser extent
+012, 023, 034, 045, 113, 124, 135, 225). The template contains products $P_iP_j$, and $P_\Phi$ rises
+steeply towards small $k$. Whenever one side is in bin 0 or 1, the terms containing that side's power
+spectrum dominate, so the bispectrum is largest for triangles with one long-wavelength mode. This is
+the statement that the spin-2 shape, like local PNG, peaks in the squeezed limit: long modes modulate
+short ones.
+\item \textbf{Almost everything is positive.} The estimator multiplies the signal, which goes like
+$\Ltwo$, by a weight that also goes like $\Ltwo$. The product behaves like $\Ltwo^2\ge0$, so positive and
+negative parts of the signal both count positively. That is the purpose of the weight.
+\item \textbf{Near-equilateral triples are close to zero} (111, 222, \ldots, 555, and neighbours such as
+234, 335). When no side is long, no power spectrum is large, and the signal is small.
+\item \textbf{The error bars are largest on the tallest peaks.} Those triples have the fewest
+triangles (11\,294 in 002 and 26\,642 in 013, against 42.6 million in 555) and rely on the handful of
+modes in bin 0, so the signal fluctuates more between realizations.
+\end{itemize}
+
+\subsection{Bottom panel: the plain bispectrum}
+
+Without the weight, the sign of the signal is visible, and the panel shows the angular structure of the
+spin-2 shape directly.
+
+\begin{itemize}[leftmargin=*,itemsep=4pt]
+\item \textbf{Again points on the solid line} ($A=1.0019\pm0.0034$).
+\item \textbf{Positive for squeezed triples whose two short sides are in different bins; negative when
+they are in the same bin.} Compare 035 ($+8.2$), 045 ($+3.0$) and 055 ($-3.8$). This is $\Ltwo$ at
+work. In a squeezed triangle the two short sides differ in length by about $q\mu$, where $q$ is the
+long side and $\mu$ the cosine of the angle between the long and short modes. If the short sides fall
+two bins apart (035), the long mode must point nearly along the short ones, $|\mu|$ near 1, where
+$\Ltwo>0$. If they fall in the same bin (055), the long mode is mostly perpendicular to them, $\mu$ near
+0, where $\Ltwo<0$. One bin apart (045) is in between. The same pattern repeats in every group: 002, 013,
+024 high; 012, 023, 034 moderate; 022, 033, 044 negative.
+
+This is the same physics as the squeezed-response plot (the parabola): a long mode enhances short
+modes parallel to it and suppresses those perpendicular to it. The binning by side length happens to
+sort triangles by that angle.
+\item \textbf{Negative for near-equilateral triples.} In an equilateral triangle each pair of sides
+makes an angle of $120^\circ$, so $\mu=-\tfrac12$ and $\Ltwo=-\tfrac18$ for all three terms: a small
+negative bispectrum, as seen at 111, 222, \ldots, 555 (about $-0.5$ to $-0.8$).
+\item \textbf{Why the top panel is larger than the bottom one.} In the bottom panel positive and
+negative triangles inside the same bin partly cancel; in the top panel they add. For 035 the weighted
+value is 21 against 8.2 unweighted.
+\end{itemize}
+
+\subsection{The dashed line and the paper's curve}
+\label{sec:paper}
+
+The \textbf{dashed orange line} is the solid one multiplied by $\tfrac12$: the bispectrum
+$f[\Ltwo P_1P_2+\ldots]$ in place of $2f[\ldots]$. It is drawn because of an inconsistency in the paper.
+Supp.~Eq.~10, taken literally, gives Eq.~\eqref{eq:template}, which in the squeezed limit is
+$4f\,\Ltwo P(q)P(k)$. The paper's Eq.~1 quotes $2f\,\Ltwo P(q)P(k)$, half as much. If their simulations
+followed Eq.~1, their $f=300$ would correspond to our $f=150$, and their curve should lie on the dashed
+line. (Since this test was run, the authors' code and a test field have shown that their simulations
+follow Supp.~Eq.~10, i.e.\ the solid line; see the end of this section.)
+
+The \textbf{black line} is the ``theory'' curve of their Supp.~Fig.~5, read from the vector graphics of
+the PDF. It is compared in the bottom panel because it changes sign from bin to bin as the plain
+bispectrum does, whereas the weighted estimator is positive almost everywhere. The ratio of the black
+curve to our solid template depends on the triangle geometry:
+
+\begin{center}
+\begin{tabular}{llc}
+\toprule
+triangle type & examples & paper theory $/$ our template\\
+\midrule
+squeezed, short sides one bin apart & 012, 023, 034, 045 & 0.96 in all four\\
+long side in bin 1, short sides two apart & 113, 124, 135; also 225 & 0.87--0.94\\
+squeezed, short sides two bins apart & 002, 013, 024, 035 & 0.37, 0.45, 0.48, 0.50\\
+squeezed, short sides in the same bin & 022, 033, 044, 055 & 0.40, 0.44, 0.46, 0.48\\
+near equilateral & 111, 222, 333, 444, 555 & 0.05--0.08\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+So in the figure the black curve lies on the solid line at some ticks (023, 034, 045, 135) and on the
+dashed line at others (024, 035, 033, 044, 055), and is nearly zero where ours is clearly negative
+(the equilateral triples).
+
+\paragraph{What can and cannot be concluded.}
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item The disagreement is not a single overall factor. If it were only the factor of 2 in the meaning
+of $f$, every ratio would be 0.5; if the conventions agreed, every ratio would be 1.
+\item The ratio follows the geometry of the bin triple in a regular way. That points to a difference in
+\emph{how the theory curve was evaluated or averaged over each bin} (or in which quantity is plotted),
+possibly in addition to a factor in $f$. We do not know which: the paper does not give the expression
+or the averaging used for that curve, and identifying it with the plain bispectrum is our inference
+from its shape.
+\item The paper's simulation points are not used. They could not be read reliably from the figure.
+\item Therefore this comparison alone does not tell us whether our $f=300$ equals theirs. Settling it
+needs their Fig.~5 script, or one of their fields to compare mode by mode.
+\end{itemize}
+
+\paragraph{Update, 17 December 2026: settled by a field comparison.}
+W.~Coulton sent the relevant part of their initial-condition code and one $256^3$ test field
+(Gaussian and non-Gaussian potential, $f=300$). Their code adds
+$f\cdot\tfrac32\sum_{ij}[(\hat k_i\hat k_j-\tfrac13\delta_{ij})\Phi]^2$ to $\Phi$, which is $f\,K$ with
+the $K$ of Section~2 and coefficient 1. Running our kernel code on their Gaussian field and comparing
+with their non-Gaussian field gives a best-fit amplitude of $300.0000000000$, with every Fourier mode
+off the Nyquist planes agreeing to rounding error (cross-correlation coefficient $1-r<10^{-24}$).
+So our $f$ is their $f$, the solid line is the correct template for their simulations, and the
+geometry-dependent mismatch with the black curve comes from how that curve was evaluated for the
+figure, not from the fields.
+
+\section{What the test establishes}
+
+\begin{itemize}[leftmargin=*,itemsep=3pt]
+\item \textbf{Established:} the files the pipeline writes have the bispectrum
+$2f[\Ltwo(\mu_{12})P_1P_2+2\text{ perms}]$ to $0.1\pm0.4$ per cent, across squeezed, folded and
+equilateral triangles, measured with an estimator that shares no angular bookkeeping with the kernel
+code.
+\item \textbf{Established separately} (field comparison with the authors' code, 17 December 2026):
+this normalisation is the one used in the paper's simulations.
+\item \textbf{Not tested here:} anything after the initial conditions (evolution, halos). Those are
+covered by the separate $1\,h^{-1}$Gpc, $1280^3$ test box.
+\end{itemize}
+
+\section{Reproducing it}
+
+\begin{lstlisting}[language=bash]
+# 20 Gaussian fields + spin-2 kernels (128^3, 1 Gpc/h, seeds 1001-1020), one debug node
+qsub tests/spin2_png/run_bispec.pbs
+
+# estimator and template; writes bk20.txt (one row per bin triple)
+cd tests/spin2_png
+python3 bispec_quadrupole.py /flare/Abacus/helenshao/PNG_test_noise/spin2/bispec/bk20 \
+        /flare/Abacus/helenshao/PNG_test_noise/spin2/bispec/s2bk_L1000_N128_seed*
+
+# the figure
+python3 compare_fig5.py /flare/Abacus/helenshao/PNG_test_noise/spin2/bispec/bk20.txt out.png
+\end{lstlisting}
+
+\noindent Options are environment variables: \code{F} (300), \code{KMIN}, \code{KMAX}, \code{NBIN},
+\code{AMP} (the 2 in the template), \code{PERMS}, \code{KW}. Files: \code{bispec\_quadrupole.py}
+(estimator and template), \code{squeezed\_check.py} (reader of the field files), \code{compare\_fig5.py}
+(figure), \code{paper\_fig5\_digitized.txt} (the paper's curve).
+
+\end{document}

@@ -26,7 +26,7 @@ run() { echo "$RUNROOT/AbacusAurora_spin2test_quijote_ph5001_$1"; }
 echo "=== $(date) job ${PBS_JOBID%%.*} stage $STAGE"
 if [[ $STAGE == matter || $STAGE == all ]]; then
   # the three density passes in parallel (each reads its files with NPROC processes), then the response
-  export NPROC=${NPROC:-8} NUMBA_NUM_THREADS=32
+  export NPROC=${NPROC:-8} NUMBA_NUM_THREADS=32 NUMEXPR_MAX_THREADS=64
   "$PY" matter_response.py density "$OUT" f0    "$(run fnl0)" > "$OUT/density_f0.log" 2>&1 &
   "$PY" matter_response.py density "$OUT" plus  "$(run p300)" > "$OUT/density_plus.log" 2>&1 &
   "$PY" matter_response.py density "$OUT" minus "$(run m300)" > "$OUT/density_minus.log" 2>&1 &

@@ -7,6 +7,7 @@
 \usepackage{array}
 \usepackage{enumitem}
 \usepackage{xcolor}
+\usepackage{graphicx}
 \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
 
 \newcommand{\code}[1]{\texttt{#1}}
@@ -126,8 +127,9 @@ $P(k)/P(k_\ell)$:
 This is the exact analogue of the local result $4f_{\rm NL}P(k_\ell)P(k)$, but it is
 \emph{twice} the $L=2$ term of the paper's Eq.~(\ref{eq:paper1}) as printed. Either
 Eq.~(\ref{eq:paper1}) is written per permutation, or the $\fs$ of Eq.~(\ref{eq:paper1}) is
-twice that of Eq.~(\ref{eq:paper10}). The code implements Eq.~(\ref{eq:paper10}) literally;
-see Section~\ref{sec:open}.
+twice that of Eq.~(\ref{eq:paper10}). The code implements Eq.~(\ref{eq:paper10}) literally, and so
+does the authors' code (Section~\ref{sec:t10}): Eq.~(\ref{eq:squeezed}) is what their simulations
+contain.
 
 \subsection{Conventions for the potential}\label{sec:conv}
 
@@ -432,9 +434,51 @@ $N/8\le|n|<3N/8$. Errors are jackknife over the 40 long modes.}\label{tab:R}
 
 \paragraph{What the tests do and do not establish.} They establish that the code computes
 Eq.~(\ref{eq:paper10}), equivalently Eq.~(\ref{eq:Kk}), to rounding error, independent of
-the parallel layout, and that the existing shapes are untouched. They cannot establish that our
-reading of the paper's normalization and sign conventions matches the authors' code; that
-needs the comparison in Section~\ref{sec:open}.
+the parallel layout, and that the existing shapes are untouched. That our reading of the paper's
+normalization and sign conventions matches the authors' code is established separately by T10.
+
+\subsection{T10: cross-check with the authors' code (17 December 2026)}\label{sec:t10}
+
+W.~Coulton sent the modified part of their \code{2LPTIC} source (the \code{ANISO\_FNL} branch),
+the parameter file, and the Gaussian and non-Gaussian potentials of one run
+($N_{\rm mesh}=256$, $N_{\rm sample}=128$, $1\,h^{-1}$Gpc, Quijote fiducial cosmology, seed 64529,
+$f=300$).
+
+\paragraph{Their code.} It forms the six fields $\hat k_i\hat k_j\Phi$, subtracts $\Phi/3$ on the
+diagonal, and adds
+$f\cdot\tfrac32\sum_{ij}\bigl[(\hat k_i\hat k_j-\tfrac13\delta_{ij})\Phi\bigr]^2$ to $\Phi$. In Fourier
+space this is $f\sum\Ltwo(\khat_1\!\cdot\!\khat_2)\Phi(\vk_1)\Phi(\vk_2)$, i.e.\ Eq.~(\ref{eq:Kk}) with
+coefficient 1. The field $\Phi$ is the same array to which their local $f_{\rm NL}\Phi^2$ is added,
+$\Phi=+\tfrac32\Omega_mH_0^2\,\delta/(k^2T(k)D_0)$: the matter-era Bardeen potential, positive in
+overdensities, as in Section~\ref{sec:conv}.
+
+\paragraph{Field comparison.} Their Gaussian potential was written in \code{Kernel\_MPI}'s input
+format, the production \code{spin2\_PNG} kernel was run on it (double build), and
+$\Phi+300K$ was compared with their non-Gaussian potential
+(\code{tests/spin2\_png/will\_crosscheck.py}, \code{run\_will\_crosscheck.pbs}; Fig.~\ref{fig:t10}).
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item Every Fourier mode off the Nyquist planes agrees: $1-r(k)<10^{-24}$ and
+  $|P_{\rm ours}/P_{\rm theirs}-1|<6\times10^{-15}$ in every $k$ bin; rms phase difference
+  $<2\times10^{-11}$ rad. The best-fit amplitude of their field on our kernel is $300.0000000000$.
+\item On the Nyquist planes ($|n_i|=N/2$) the two differ, as a padded product (ours) and an unpadded
+  one (theirs) must: such a mode is its own alias. These planes hold $1$--$2\times10^{-6}$ of the
+  non-Gaussian power, which is a real-space difference of $10^{-3}$ of the non-Gaussian part, or
+  $10^{-5}$ of $\Phi$.
+\item With those planes removed from both, the real-space fields agree to $5\times10^{-14}$ of the
+  non-Gaussian part ($6\times10^{-16}$ of $\Phi$). They are not bit-identical ($8\%$ of grid points
+  are): the two codes use different FFT libraries and orders of operation.
+\end{itemize}
+The test uses their Gaussian field as input, so it checks the non-Gaussian step only; their random
+numbers cannot be regenerated with our generator.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=\textwidth]{figures/T10_will_crosscheck.png}
+\caption{Test T10. Left: departure from 1 of the cross-correlation coefficient and of the power ratio
+between our kernel and the authors' field, per $k$ bin. Middle: phase difference mode by mode.
+Right: the non-Gaussian parts at 20000 random grid points (Nyquist planes removed from both).}
+\label{fig:t10}
+\end{figure}
 
 \paragraph{A pre-existing issue found on the way.} In single precision the \code{orthoLSS}
 kernel of the \emph{base} build is wrong by about $30\%$ at the fundamental modes ($|n|=1$)
@@ -448,18 +492,20 @@ is recorded here only because \code{png\_noise\_run.sh} defaults to single preci
 
 \subsection{Questions for the authors}\label{sec:open}
 
-Both are single multiplicative factors on the amplitude given to \code{PNG\_Combine}; neither
-changes a kernel file.
+Both were single multiplicative factors on the amplitude given to \code{PNG\_Combine}. Both are now
+answered by the authors' code and test field (Section~\ref{sec:t10}): \textbf{our $\fs$ equals
+theirs}, with no factor of 2 or $5/3$ and the same sign.
 \begin{enumerate}[leftmargin=*,itemsep=3pt]
 \item \textbf{Factor of two.} Eq.~(\ref{eq:paper10}) gives the squeezed limit
   (\ref{eq:squeezed}), $4\fs\Ltwo P(k_\ell)P(k)$, while the paper's Eq.~(\ref{eq:paper1}) reads
   $2\fs\Ltwo P(k_\ell)P(k)$. If Eq.~(\ref{eq:paper1}) defines $\fs$, our amplitude 300 would
-  correspond to their 600.
+  correspond to their 600. \emph{Resolved:} their code implements Eq.~(\ref{eq:paper10}) with
+  coefficient 1; Eq.~(\ref{eq:paper1}) as printed is a factor of 2 below what the code produces.
 \item \textbf{Potential.} Whether $\Phi$ in \cite{Yap2026} is the Bardeen potential with our
-  sign, or $\zeta$ (factor $5/3$), or of opposite sign (Section~\ref{sec:conv}).
+  sign, or $\zeta$ (factor $5/3$), or of opposite sign (Section~\ref{sec:conv}). \emph{Resolved:}
+  matter-era Bardeen potential, positive in overdensities, as ours.
 \end{enumerate}
-An email to the first author requesting their seed, parameter file and a small test field has
-been drafted (\code{PNG\_noise/email\_yong\_s2\_request.md}).
+The authors' files are kept in \code{PNG\_noise/spin2\_share/from\_will/}.
 
 \subsection{Remaining tests}
 \begin{description}[leftmargin=*,itemsep=3pt]
@@ -467,12 +513,7 @@ been drafted (\code{PNG\_noise/email\_yong\_s2\_request.md}).
   \code{ZD\_WhiteNoise}: confirm the IC log shows the expected file stem, that the measured
   $B_{L=2}$ of the initial density is $\propto+f$ and flips sign with $f$, and that $P(k)$ of
   the $\pm$ pair agrees to $O(f^2)$.
-\item[T10: cross-check with the authors' code.] With their test case, compare
-  $\Phi^{\rm NG}$ field by field; failing that, compare the binned bispectrum quadrupole with
-  their Supplementary Fig.~5, whose estimator is (their Eq.~11)
-  $B_{L=2}=\tfrac12[3(\khat_1\!\cdot\!\khat_2)^2-1]\,\Phi(\vk_1)\Phi(\vk_2)\Phi(\vk_3)+{\rm perms}$
-  in six bins over $0.01$--$0.15\,h\,{\rm Mpc}^{-1}$. This is the only test that can fix the
-  conventions of Section~\ref{sec:open}.
+\item[T10: cross-check with the authors' code.] Done, Section~\ref{sec:t10}.
 \item[Production-size check.] One kernel-only run at $N=12000$ ($M=18000$, 240 nodes) to
   confirm wall time (expected about three quarters of an \code{equil} run) and memory before
   the production noise is written.
@@ -482,9 +523,12 @@ been drafted (\code{PNG\_noise/email\_yong\_s2\_request.md}).
 \begin{enumerate}[leftmargin=*,itemsep=3pt]
 \item Review, then commit the branch \code{aniso2-png} and decide whether to push it to the
   shared repository.
-\item Fix the amplitude convention from the authors' reply (or run T10).
+\item Amplitude convention: fixed by T10, no rescaling.
 \item Generate the production white noise: $L=8000\hMpc$, $N=12000$, cosmology \code{c000},
-  amplitudes $\pm300$ (subject to step 2), phase-matched to the Gaussian box.
+  phase-matched to the Gaussian box. Amplitudes: W.~Coulton considers $\pm300$ possibly too large
+  for this volume and recommends pairs at $\pm100$ and $\pm50$ (rule of thumb: the BOSS constraint
+  of about $\pm300$, arXiv:2302.02925, scaled by volume). The amplitude enters only in
+  \code{PNG\_Combine}.
 \item Write the Abacus parameter files and confirm the outputs needed for the analysis of
   \cite{Yap2026}: particle subsamples for line-of-sight selections, and the snapshot redshifts.
 \item Separately from this shape: decide whether \code{orthoLSS} noise should be generated in

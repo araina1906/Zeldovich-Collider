@@ -145,8 +145,8 @@ def plot(path, cen, R, E, expect, N, nlong):
     ax.errorbar(cen, R["local"], E["local"], fmt="s", color="C2", label="local kernel")
     ax.set_xlabel(r"$\mu=\hat q\cdot\hat k_{\rm short}$")
     ax.set_ylabel(r"squeezed response $R(\mu)$")
-    ax.set_title(f"T7: response of short modes to a long mode ($N={N}$, {nlong} long modes)")
-    ax.legend()
+    ax.set_title(f"Response of short modes to a long mode ($N={N}$, {nlong} long modes)")
+    ax.legend(loc="center", bbox_to_anchor=(0.5, 0.62))        # inside the parabola, clear of the points
     fig.tight_layout()
     fig.savefig(path, dpi=130)
     print("wrote", path)
