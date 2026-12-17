@@ -1,0 +1,25 @@
+#!/bin/bash
+#PBS -N spin2_keychk
+#PBS -A Abacus
+#PBS -q debug
+#PBS -l select=1
+#PBS -l walltime=00:15:00
+#PBS -l filesystems=home:flare
+#PBS -j oe
+# Run-time check that the IC generator of Abacus 25e7b5d9 accepts ZD_f_NL = 100 as a record, without a shape flag
+# (ZD_f_NL_spin2_PNG is rejected as an unknown key: job 9221591): rerun the T9 f = +300 case with the two keys added and
+# compare the particle files byte for byte with the T9 output (same noise, so they must be identical).
+set -eo pipefail
+W=/flare/Abacus/helenshao/PNG_test_noise/spin2/abacus_ic
+B=$W/build_zmpi_25e7b5d9/src
+set +u; cd /home/helenshao/InitialConditions/abacus && . ./env/aurora.sh > /dev/null 2>&1; set -u
+export OMP_NUM_THREADS=48 OMP_PLACES=cores OMP_PROC_BIND=close
+cd "$W/run"
+rm -rf "$W/ic_keychk"; mkdir -p "$W/ic_keychk"
+sed "s|$W/ic_p300|$W/ic_keychk|g" ic_p300.par | grep -v "^ZD_f_NL" > ic_keychk.par
+printf 'ZD_f_NL = 100\nZD_f_NL_local = 0\nZD_f_NL_equil = 0\nZD_f_NL_orthoCMB = 0\n' >> ic_keychk.par
+grep -n "ZD_f_NL\|ic_keychk" ic_keychk.par
+mpiexec -n 1 -ppn 1 --cpu-bind depth -d $OMP_NUM_THREADS "$B/Zeldovich_MPI" ic_keychk.par > "$W/logs/zeldovich_keychk.log" 2>&1 \
+  && echo "Zeldovich_MPI exit 0" || { echo "Zeldovich_MPI FAILED"; tail -30 "$W/logs/zeldovich_keychk.log"; exit 1; }
+grep -i "f_NL\|unknown\|warning\|external noise" "$W/logs/zeldovich_keychk.log" | head -10
+if diff -rq "$W/ic_p300" "$W/ic_keychk" > /dev/null; then echo "PASS: particle files identical to T9 ic_p300"; else echo "FAIL: files differ"; diff -rq "$W/ic_p300" "$W/ic_keychk" | head; exit 1; fi
