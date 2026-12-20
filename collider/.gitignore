@@ -1,0 +1,4 @@
+# kept out of git: rebuilt where they are needed
+data/qsf-Ihat/
+data/collider-tables/
+__pycache__/

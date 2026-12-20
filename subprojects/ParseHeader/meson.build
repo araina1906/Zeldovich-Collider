@@ -9,8 +9,8 @@ project(
     ],
 )
 
-# for std::filesystem on older compilers
-add_project_link_arguments(['-lstdc++fs'], language: 'cpp')
+# for std::filesystem on older compilers (GCC < 9 needs libstdc++fs; libc++/macOS has no such library)
+stdcppfs_dep = meson.get_compiler('cpp').find_library('stdc++fs', required: false)
 
 fmt_dep = dependency('fmt', required: true)
 
@@ -52,7 +52,7 @@ libparseheader = library(
     src,
     include_directories: [public_inc],
     install: true,
-    dependencies: [fmt_dep],
+    dependencies: [fmt_dep, stdcppfs_dep],
     # TODO: ParseHeader currently unsafe under sanitizers
     override_options: ['b_sanitize=none'],
     # Older versions of bison and flex emit code that produce harmless warnings under clang.

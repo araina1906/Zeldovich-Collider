@@ -112,8 +112,9 @@ if not get_option('abacus_embed')
   # Independent of the DUMP_GAUSSIAN_D / LOAD_WHITE_NOISE_FROM_FILE defines.
   executable(
     'PNG_Combine',
-    files('png_combine/png_combine_main.cpp'),
-    include_directories: include_directories('utils'),
+    files('png_combine/png_combine_main.cpp',
+          'collider/collider_params.cpp', 'collider/collider_table.c'),   # run-file models (no --set)
+    include_directories: include_directories('utils', 'collider'),
     link_with: zeldovich_ic_lib,
     dependencies: [zd_mpi_common_dep, parseheader_dep],
     install: true,
@@ -129,3 +130,6 @@ if not get_option('abacus_embed')
     install: true,
   )
 endif
+
+# Collider_MPI (our collider kernel pass): src/collider/meson.build
+subdir('collider')
