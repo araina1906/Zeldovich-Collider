@@ -38,6 +38,7 @@
 #include <mpi.h>
 #include <omp.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <climits>
@@ -557,10 +558,11 @@ int main(int argc, char **argv)
             const int nz = abacus_params_get_NumZRanks(params);
             const std::string par_rel = fs::path(param_file).is_absolute() ? std::string(param_file)
                                                                            : "../" + std::string(param_file);
-            const std::string nranks_load = nz > 0 ? std::to_string(nz * nz) : std::string("<NumZRanks^2>");
-            printf("[PNG_Combine] run every load pass (from here; BL = your load build, -n = NumZRanks^2):\n"
-                   "  for d in%s; do (cd $d && mpirun -n %s $BL/src/Zeldovich_MPI %s > load.out 2> load.err) || break; done\n",
-                   list.c_str(), nranks_load.c_str(), par_rel.c_str());
+            // Zeldovich_MPI takes any multiple of NumZRanks up to N/2 + 1: suggest this run's count if it is one
+            const int nranks_load = (nz > 0 && nranks % nz == 0 && nranks <= nplanes) ? nranks : std::max(nz, 1);
+            printf("[PNG_Combine] run every load pass (from here; BL = your load build, -n: any multiple of NumZRanks = %d, up to %d):\n"
+                   "  for d in%s; do (cd $d && mpirun -n %d $BL/src/Zeldovich_MPI %s > load.out 2> load.err) || break; done\n",
+                   nz, nplanes, list.c_str(), nranks_load, par_rel.c_str());
         }
         fflush(stdout);
     }

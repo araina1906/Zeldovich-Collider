@@ -12,6 +12,10 @@ Zeldovich-PNG initial-condition chain:
 - **`collider/data/qsf-J/`**: J tables for 27 values of $\nu$: real 0.2, 0.4, 0.6, 0.8, 1.00001, 1.2, 1.4 and
   imaginary 0.2i, 0.4i, ..., 4.0i.
 
+- **`src/zeldovich_mpi_driver.cpp`** (rank-grid fix): the dump and load passes write every particle on any multiple of
+  `NumZRanks` ranks, and pick the particle layout from `NumZRanks`. Before it they were only right on
+  `NumZRanks`² ranks.
+
 Everything else is Charlie's chain, unchanged.
 
 ## The pipeline at a glance
@@ -93,14 +97,14 @@ the load pass has a build of its own. `Collider_MPI` and `PNG_Combine` come from
 **Main build** (dump, `Collider_MPI`, `PNG_Combine`):
 
 ```bash
-CC=mpicc CXX=mpicxx meson setup build -Dparticle_output_mode=4 -Ddebug_prints=false -Ddebug_rng_skip=false
+CC=mpicc CXX=mpicxx meson setup build -Dparticle_output_mode=3 -Ddebug_prints=false -Ddebug_rng_skip=false
 meson compile -C build
 ```
 
 **Load build** (load passes):
 
 ```bash
-CC=mpicc CXX=mpicxx meson setup build-load -Dparticle_output_mode=4 -Ddebug_prints=false -Ddebug_rng_skip=false \
+CC=mpicc CXX=mpicxx meson setup build-load -Dparticle_output_mode=3 -Ddebug_prints=false -Ddebug_rng_skip=false \
     -Dextra_cpp_args=-DDUMP_GAUSSIAN_D=0,-DLOAD_WHITE_NOISE_FROM_FILE=1
 meson compile -C build-load Zeldovich_MPI
 ```
@@ -121,8 +125,9 @@ Notes on the options:
 - With clang 21 or newer (the conda compilers on macOS), fmt 11.2.0 does not compile (`use of undeclared
   identifier 'malloc'` in `fmt/format.h`). Put `CXXFLAGS="-include cstdlib"` in front of both `meson setup`
   commands, next to `CC` and `CXX`. GCC on Linux should not need it; add it there too if that error appears.
-- `-Dparticle_output_mode=4` is the particle layout to use with several ranks (mode 3, the default, loses
-  particles there).
+- `-Dparticle_output_mode=3`: with 3 or 4 the particle layout follows `NumZRanks` at run time. `NumZRanks = 1`
+  gives one flat set of files (`ic/ic_0000`, ...), `NumZRanks > 1` one folder per z-rank
+  (`ic/ic/z000/ic_0000_z000`, ...).
 - Precision follows the build, single by default. `-Ddouble_precision=true` gives a double build of every
   program; it is only needed for exact tests.
 - The other options keep their defaults. `debug_rng_consistency` (on by default) writes one RNG log per rank
@@ -173,7 +178,7 @@ folders, so these paths must be absolute).
 # ---- Box and grid ----
 BoxSize = 1000.                # Mpc/h
 NP = 2097152                   # N^3 particles: N = 128
-NumZRanks = 2                  # dump and load passes run on exactly NumZRanks^2 ranks
+NumZRanks = 1                  # as the Abacus run; every program runs on any multiple of it, up to N/2 + 1 ranks
 ZD_PNG_DIR = "png_slices"      # relative: each program resolves it from the folder it runs in
 ZD_PNG_FileFloat64 = 0         # slice files float32 (1: float64)
 ZD_Seed = 1
@@ -236,9 +241,9 @@ To change the run:
 
 All commands run from the run folder, with `collider` active and `ZPNG`, `B`, `BL`, `P` set as above.
 
-**Ranks and threads.** The dump and the load passes must run on exactly `NumZRanks`² ranks (4 here):
-on any other count their particle writer silently drops particles. `Collider_MPI` and `PNG_Combine` run on
-any multiple of `NumZRanks` up to N/2 + 1, with the same result. Keep ranks × `OMP_NUM_THREADS` at or below
+**Ranks and threads.** Every program runs on any multiple of `NumZRanks` up to N/2 + 1 ranks, with the same
+result; with `NumZRanks = 1` that is any number up to N/2 + 1. `NumZRanks` also sets the layout of the particle
+files, so use the value the Abacus run will use. Keep ranks × `OMP_NUM_THREADS` at or below
 the cores you have; oversubscribing makes `Collider_MPI` much slower.
 
 ```bash
@@ -321,7 +326,7 @@ time), so expect ~1e-7 between runs even on identical inputs.
 
 | Symptom | Cause and fix |
 |---|---|
-| Half the particles missing, no error | The dump or load pass ran on a rank count other than `NumZRanks`². `mpirun` without `-n` uses one rank per core. Rerun with `-n` = `NumZRanks`². |
+| Particles missing, or a dump or load pass crashes in Stage 3 | A build from before the rank-grid fix in `zeldovich_mpi_driver.cpp`, which only worked on `NumZRanks`² ranks: rebuild both builds. |
 | `Collider_MPI` very slow, cores overloaded | Ranks × threads exceed the cores: lower `OMP_NUM_THREADS`. |
 | `attempt to set variable of type STRING to value of type INTEGER` | An unquoted `Collider_nu` or `Collider_fNL`: quote it. |
 | PNG_Combine: `output files already exist; nothing was written` | Remove those files, or add `--overwrite`. |

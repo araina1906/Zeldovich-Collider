@@ -276,6 +276,10 @@ extern "C" int zeldovich_mpi_driver_run(int argc, char **argv)
     // make this change:
     grid_x = abacus_params_get_NumZRanks(params); // third transpose! before it was ZD z ranks!
     grid_z = num_ranks / grid_x;
+    // Builds with mode 3 or 4: the layout follows NumZRanks, as on the meson branch (3: flat ic_%04d files,
+    // NumZRanks = 1; 4: ic/z%03d/ folders, NumZRanks > 1, where mode 3 would lose particles).
+    const int particle_output_mode = (PARTICLE_OUTPUT_MODE == 3 || PARTICLE_OUTPUT_MODE == 4)
+                                     ? (grid_x > 1 ? 4 : 3) : PARTICLE_OUTPUT_MODE;
 
     // When integrated in abacus, InitParallelTopology() in multistep will
     // assert that grid_z == MPI_SIZE/NumZRanks.
@@ -735,9 +739,9 @@ extern "C" int zeldovich_mpi_driver_run(int argc, char **argv)
     // Grid bounds: CPD-aligned when params/cpd present
     if (!is_idle_rank) {
         if (params != NULL) {
-            my_extended_bounds = get_extended_grid_bounds_CPD_aligned(rank, N, num_ranks, grid_x, grid_z, cpd);
+            my_extended_bounds = get_extended_grid_bounds_CPD_aligned(rank, N, num_ranks, grid_z, grid_x, cpd);
         } else {
-            my_extended_bounds = get_extended_grid_bounds(rank, N, num_ranks, grid_x, grid_z);
+            my_extended_bounds = get_extended_grid_bounds(rank, N, num_ranks, grid_z, grid_x);
         }
 #if USE_X_PADDING
         my_pencils = my_extended_bounds.num_pencils_padded;
@@ -983,7 +987,7 @@ extern "C" int zeldovich_mpi_driver_run(int argc, char **argv)
         calculate_batch_send_recv_counts(
             rank, num_ranks, N, narray, batch_idx,
             my_batch_slice_count, my_pencils,
-            grid_x, grid_z, cpd,
+            grid_z, grid_x, cpd,
             &sendcounts_batch, &sdispls_batch,
             &recvcounts_batch,
             &total_send_batch, &total_recv_batch
@@ -1018,7 +1022,7 @@ extern "C" int zeldovich_mpi_driver_run(int argc, char **argv)
                 rank, num_ranks, N, narray,
                 local_y_slices, my_batch_slice_count, NULL,
                 send_buffer_batch, sendcounts_batch, sdispls_batch,
-                grid_x, grid_z, cpd
+                grid_z, grid_x, cpd
             );
         }
 
@@ -1276,7 +1280,7 @@ extern "C" int zeldovich_mpi_driver_run(int argc, char **argv)
     std::vector<FILE*> zslab_fp;
     std::vector<FILE*> zslab_dens_fp;
     
-    if (PARTICLE_OUTPUT_MODE == 3 && params != NULL && !is_idle_rank) {
+    if (particle_output_mode == 3 && params != NULL && !is_idle_rank) {
         ZeldovichParameters *p = static_cast<ZeldovichParameters*>(params);
 
         if (grid_x == 1) {
@@ -1460,7 +1464,7 @@ extern "C" int zeldovich_mpi_driver_run(int argc, char **argv)
     }
 
     // MODE 4: z(k)-slab files under ic/z%03d/ standalone, or z%03d/ when embedded in Abacus
-    if (PARTICLE_OUTPUT_MODE == 4 && params != NULL && !is_idle_rank) {
+    if (particle_output_mode == 4 && params != NULL && !is_idle_rank) {
         ZeldovichParameters *p = static_cast<ZeldovichParameters*>(params);
 
         if (!zeldovich_ic_embedded) {
@@ -1708,7 +1712,7 @@ extern "C" int zeldovich_mpi_driver_run(int argc, char **argv)
             // Debug: Check output mode
             if (rank == 0 && z == 0) {
                 printf("[OUTPUT-DEBUG] z=%d: param_file=%p, params=%p, PARTICLE_OUTPUT_MODE=%d\n", 
-                       z, (void*)param_file, (void*)params, PARTICLE_OUTPUT_MODE);
+                       z, (void*)param_file, (void*)params, particle_output_mode);
                 fflush(stdout);
             }
             
@@ -1719,7 +1723,7 @@ extern "C" int zeldovich_mpi_driver_run(int argc, char **argv)
 #else
             {
             double t_io0 = omp_get_wtime();
-            switch (PARTICLE_OUTPUT_MODE) {
+            switch (particle_output_mode) {
                 case 0: {
                     // =======================================================================================
                     // MODE 0: Write particle ICs directly (no transpose needed)
@@ -1985,7 +1989,7 @@ extern "C" int zeldovich_mpi_driver_run(int argc, char **argv)
     // Idle ranks: files_written = 0, total_bytes_written = 0 (already initialized)
     
     // MODE 3: Close files and set file count
-    if (PARTICLE_OUTPUT_MODE == 3 && params != NULL) {
+    if (particle_output_mode == 3 && params != NULL) {
         if (grid_x == 1) {
             for (size_t i = 0; i < zgrp_fp.size(); i++) {
                 if (zgrp_fp[i] != NULL) { fclose(zgrp_fp[i]); zgrp_fp[i] = NULL; }
@@ -2007,7 +2011,7 @@ extern "C" int zeldovich_mpi_driver_run(int argc, char **argv)
     }
 
     // MODE 4: Close files and set file count
-    if (PARTICLE_OUTPUT_MODE == 4 && params != NULL) {
+    if (particle_output_mode == 4 && params != NULL) {
         for (size_t i = 0; i < zslab_fp.size(); i++) {
             if (zslab_fp[i] != NULL) { fclose(zslab_fp[i]); zslab_fp[i] = NULL; }
             if (i < zslab_dens_fp.size() && zslab_dens_fp[i] != NULL) {
